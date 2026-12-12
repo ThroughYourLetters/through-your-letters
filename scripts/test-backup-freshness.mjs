@@ -150,6 +150,41 @@ test("retention confirms the new upload and deletes only older backup artifacts"
   );
 });
 
+test("a newly uploaded backup can become visible after an initial 404", async () => {
+  setup();
+  const current = { ...artifact, id: 10 };
+  replies = [
+    { status: 404 },
+    { body: current },
+    { body: { artifacts: [current] } },
+  ];
+  const result = await pruneDatabaseBackups({
+    repository: "owner/repo",
+    token,
+    currentArtifactId: 10,
+    request,
+  });
+  assert.deepEqual(result, { retained: 1, deleted: 0 });
+  assert.deepEqual(methods, ["GET", "GET", "GET"]);
+  assert.equal(observed[0].url, "/repos/owner/repo/actions/artifacts/10");
+  assert.equal(observed[1].url, observed[0].url);
+});
+
+test("a missing upload stops pruning after four lookups", async () => {
+  setup();
+  replies = Array.from({ length: 4 }, () => ({ status: 404 }));
+  await assert.rejects(
+    pruneDatabaseBackups({
+      repository: "owner/repo",
+      token,
+      currentArtifactId: 10,
+      request,
+    }),
+    /HTTP 404/,
+  );
+  assert.deepEqual(methods, ["GET", "GET", "GET", "GET"]);
+});
+
 test("missing new uploads and invalid listings cannot delete retained backups", async () => {
   setup();
   replies = [{ body: { ...artifact, id: 10, expired: true } }];
