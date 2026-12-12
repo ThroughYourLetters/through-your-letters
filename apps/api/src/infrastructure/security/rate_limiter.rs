@@ -3,8 +3,15 @@ use redis::{
     Client, RedisError,
     aio::{ConnectionManager, ConnectionManagerConfig},
 };
-use std::{io, num::NonZeroU32, sync::Arc, time::Duration};
-use tokio::sync::{OnceCell, RwLock};
+use std::{
+    io,
+    num::NonZeroU32,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::sync::{Mutex, OnceCell};
+
+const MAX_CONNECTION_IDLE: Duration = Duration::from_secs(300);
 
 const ACQUIRE: &str = r#"
     local current = tonumber(redis.call('GET', KEYS[1]) or '0')
@@ -19,11 +26,16 @@ const ACQUIRE: &str = r#"
     return 0
 "#;
 
+struct ConnectionState {
+    slot: Arc<OnceCell<ConnectionManager>>,
+    last_used: Instant,
+}
+
 /// Shared abuse-control connection. Backend errors never grant permission.
 pub struct RateLimiter {
     client: Client,
     // Each generation shares initialization without holding this lock during I/O.
-    connection: RwLock<Arc<OnceCell<ConnectionManager>>>,
+    connection: Mutex<ConnectionState>,
     connect_timeout: Duration,
     response_timeout: Duration,
 }
@@ -32,10 +44,24 @@ impl RateLimiter {
     pub fn new(client: Client, limits: &SecurityLimits) -> Self {
         Self {
             client,
-            connection: RwLock::new(Arc::new(OnceCell::new())),
+            connection: Mutex::new(ConnectionState {
+                slot: Arc::new(OnceCell::new()),
+                last_used: Instant::now(),
+            }),
             connect_timeout: Duration::from_millis(limits.redis_connect_timeout_ms.into()),
             response_timeout: Duration::from_millis(limits.redis_response_timeout_ms.into()),
         }
+    }
+
+    async fn connection_slot(&self) -> Arc<OnceCell<ConnectionManager>> {
+        let mut state = self.connection.lock().await;
+        let now = Instant::now();
+        // Redis can close an idle socket. Refresh before EVAL because replaying it can count twice.
+        if now.duration_since(state.last_used) >= MAX_CONNECTION_IDLE {
+            state.slot = Arc::new(OnceCell::new());
+        }
+        state.last_used = now;
+        state.slot.clone()
     }
 
     async fn connection(
@@ -72,7 +98,7 @@ impl RateLimiter {
                 "Rate limits must be positive",
             )));
         }
-        let slot = self.connection.read().await.clone();
+        let slot = self.connection_slot().await;
         let result = tokio::time::timeout(self.connect_timeout + self.response_timeout, async {
             let mut connection = self.connection(&slot).await?;
             // EVAL avoids extra SCRIPT LOAD/EVALSHA requests after provider cache resets.
@@ -95,10 +121,10 @@ impl RateLimiter {
         if result.as_ref().is_err_and(|error| {
             error.is_timeout() || error.is_io_error() || error.is_unrecoverable_error()
         }) {
-            let mut current = self.connection.write().await;
+            let mut current = self.connection.lock().await;
             // An older failed request must not discard a replacement connection.
-            if Arc::ptr_eq(&current, &slot) {
-                *current = Arc::new(OnceCell::new());
+            if Arc::ptr_eq(&current.slot, &slot) {
+                current.slot = Arc::new(OnceCell::new());
             }
         }
         // Never retry an uncertain EVAL: its quota claim may already have executed.

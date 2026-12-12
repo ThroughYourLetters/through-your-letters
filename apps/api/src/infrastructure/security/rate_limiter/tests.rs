@@ -3,8 +3,26 @@ use crate::limits::Limits;
 use uuid::Uuid;
 
 async fn managed(limiter: &RateLimiter) -> ConnectionManager {
-    let slot = limiter.connection.read().await.clone();
+    let slot = limiter.connection_slot().await;
     limiter.connection(&slot).await.unwrap()
+}
+
+async fn disconnect(limiter: &RateLimiter, client: &Client) -> redis::aio::MultiplexedConnection {
+    let id: i64 = redis::cmd("CLIENT")
+        .arg("ID")
+        .query_async(&mut managed(limiter).await)
+        .await
+        .unwrap();
+    let mut control = client.get_multiplexed_async_connection().await.unwrap();
+    let killed: i64 = redis::cmd("CLIENT")
+        .arg("KILL")
+        .arg("ID")
+        .arg(id)
+        .query_async(&mut control)
+        .await
+        .unwrap();
+    assert_eq!(killed, 1);
+    control
 }
 
 #[tokio::test]
@@ -82,6 +100,30 @@ async fn claims_are_atomic_expire_and_reuse_the_connection() {
 }
 
 #[tokio::test]
+async fn first_request_after_an_idle_disconnect_keeps_the_existing_quota() {
+    let client =
+        Client::open(std::env::var("TEST_REDIS_URL").expect("disposable Redis required")).unwrap();
+    let limiter = RateLimiter::new(client.clone(), &Limits::bundled().unwrap().security);
+    let policy = RateLimitPolicy {
+        requests: 2,
+        window_seconds: 900,
+    };
+    let key = Uuid::now_v7().to_string();
+    assert!(limiter.check(&key, &policy).await.unwrap().is_none());
+    let mut control = disconnect(&limiter, &client).await;
+    limiter.connection.lock().await.last_used -= MAX_CONNECTION_IDLE;
+
+    assert!(limiter.check(&key, &policy).await.unwrap().is_none());
+    assert!(limiter.check(&key, &policy).await.unwrap().is_some());
+    let count: i64 = redis::cmd("GET")
+        .arg(format!("abuse:{key}"))
+        .query_async(&mut control)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[tokio::test]
 async fn lost_connections_recover_and_unresponsive_backends_have_a_deadline() {
     let client =
         Client::open(std::env::var("TEST_REDIS_URL").expect("disposable Redis required")).unwrap();
@@ -92,20 +134,7 @@ async fn lost_connections_recover_and_unresponsive_backends_have_a_deadline() {
     };
     let key = Uuid::now_v7().to_string();
     assert!(limiter.check(&key, &policy).await.unwrap().is_none());
-    let mut managed = managed(&limiter).await;
-    let id: i64 = redis::cmd("CLIENT")
-        .arg("ID")
-        .query_async(&mut managed)
-        .await
-        .unwrap();
-    let mut control = client.get_multiplexed_async_connection().await.unwrap();
-    let _: i64 = redis::cmd("CLIENT")
-        .arg("KILL")
-        .arg("ID")
-        .arg(id)
-        .query_async(&mut control)
-        .await
-        .unwrap();
+    disconnect(&limiter, &client).await;
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             if limiter.check(&key, &policy).await.is_ok() {
