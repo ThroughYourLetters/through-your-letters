@@ -1,10 +1,11 @@
+import { setTimeout as delay } from "node:timers/promises";
 import policy from "../ops/database-backup.json" with { type: "json" };
 
 function backupApi({ repository, token, request = fetch }) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "") || !token) {
     throw new Error("Set GITHUB_REPOSITORY and GH_TOKEN for backup monitoring");
   }
-  async function get(path, method = "GET") {
+  async function get(path, method = "GET", retriesOnMissing = 0) {
     let response;
     try {
       response = await request(
@@ -22,6 +23,10 @@ function backupApi({ repository, token, request = fetch }) {
       );
     } catch {
       throw new Error("Backup monitoring request failed or timed out");
+    }
+    if (response.status === 404 && retriesOnMissing > 0) {
+      await delay(1000);
+      return get(path, method, retriesOnMissing - 1);
     }
     if (!response.ok)
       throw new Error(`Backup monitoring returned HTTP ${response.status}`);
@@ -108,7 +113,8 @@ export async function pruneDatabaseBackups({
       "A new backup artifact and retention limit of 1..7 are required",
     );
   }
-  const current = await api(`actions/artifacts/${currentArtifactId}`);
+  // A new upload can take a few seconds to appear in GitHub's API.
+  const current = await api(`actions/artifacts/${currentArtifactId}`, "GET", 3);
   const isBackup = (item) => /^database-backup-\d+-\d+$/.test(item?.name ?? "");
   if (
     current?.id !== currentArtifactId ||
