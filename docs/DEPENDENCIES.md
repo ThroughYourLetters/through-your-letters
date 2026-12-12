@@ -34,10 +34,8 @@ caller, enabled features, input source, and upstream fix first.
 
 ## Compatibility decisions
 
-- Override vulnerable `glob` 9 through 14.0.1 to 14.0.2 or later and `minimatch`
-  7 through 11.0.0 to 11.0.1 or later. These fix
-  [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) and
-  [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
+- Use `glob` 14.0.6 or later for consumers of versions 9 through 14 and
+  `minimatch` 11.0.8 or later for consumers of versions 7 through 11.
   The affected callers are Capacitor's rimraf cleanup, PWA asset discovery, and
   TypeScript ESLint configuration matching. Test real cleanup, lint, and PWA
   production builds when updating these major-version overrides.
@@ -70,7 +68,7 @@ caller, enabled features, input source, and upstream fix first.
   package. The full package checksum is verified before extraction. Linux builds
   need `unzip`; the API builder image installs it.
 - Capacitor's CLI 6.2.3 still declares vulnerable `tar` 6. Override only that
-  dependency to patched `tar` 7 and apply the small CommonJS import adaptation in
+  dependency to patched `tar` 8 and apply the small CommonJS import adaptation in
   `patches/@capacitor__cli@6.2.3.patch`. Its real template extractor is exercised
   by `apps/mobile/scripts/dependency-smoke.cjs`. Reassess and remove the patch when
   upgrading the CLI. This preserves existing native platform requirements;
