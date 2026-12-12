@@ -209,7 +209,10 @@ Redis connection/response timeouts. Include it in complete runtime overrides.
 Windows start with the first counted attempt; rejected attempts do not extend
 them. Comments and reports are limited by account and upload, so changing IPs
 does not reset those quotas. These rules use one shared reconnecting connection,
-atomic Lua operations, and no idle polling. Upstash bills EVAL plus each
+atomic Lua operations, and no idle polling. After five minutes without a protected
+request, the next request opens a fresh connection before claiming quota. Redis
+retains the counters across connections. A lost reply fails the request because
+repeating the claim could count it twice. Upstash bills EVAL plus each
 redis.call/redis.pcall it executes. AUTH, HELLO, RESET, PING, SELECT, QUIT, INFO,
 CONFIG, and COMMAND are excluded; TLS handshakes are not Redis commands. Other
 connection setup commands still need to be included in the measured usage.
