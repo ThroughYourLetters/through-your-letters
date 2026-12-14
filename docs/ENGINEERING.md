@@ -476,7 +476,7 @@ automatically. Include the `email` section in complete runtime policy overrides.
 | API browser responses      | `Cache-Control: no-store`; no service-worker API cache             |
 | React Query                | Configured freshness and retries; invalidate after relevant writes |
 | Static assets              | Versioned build assets and service-worker precache                 |
-| R2 images                  | Bounded service-worker cache for `*.r2.dev`; configured expiry     |
+| R2 images                  | Network requests only in the service worker                        |
 | Abuse controls             | Atomic Redis counters                                              |
 | Analysis jobs              | PostgreSQL rows, leases, retries, and completion                     |
 
@@ -692,10 +692,37 @@ bytes; recover those through the storage provider's retention policy.
 
 The scheduled Keep Backend Alive workflow checks readiness every five minutes
 from 09:00 through 21:55 UTC and fails after one bounded retry. Enable Actions
-failure notifications for that workflow. Optional Render deploy hooks fail on
-HTTP errors, with a bounded timeout and no automatic POST retry. After the hook
-accepts a deployment request, wait for Render to report the release ready and
-verify the new API behavior.
+failure notifications for that workflow. A missed schedule cannot report its own
+failure. Set `MONITOR_HEARTBEAT_URL` to a private HTTPS heartbeat address run
+outside GitHub, with an hourly period and a grace period for delayed jobs.
+Only successful scheduled budget, API and backup checks send a heartbeat.
+Test delivery by pausing the heartbeat at the monitor and verifying receipt
+with the on-call person. A manual workflow run cannot reset this timer.
+
+Render normally deploys on commit. If the release stays stale, check the Render
+build log first. In **Verify Render release**, select **main** and enable
+**Request a fresh Render deploy** to send one POST to `RENDER_DEPLOY_HOOK`.
+The job then verifies the commit, public limits, CORS, gallery and protected
+operation. Push events never send a second deployment request.
+
+### Recovering photos
+
+The database backup stores object references. Recovery of image bytes requires
+a separately retained copy or provider retention. Record the R2 retention
+window and object inventory before relying on a recovery point. Restore the
+database and matching objects into isolated destinations. Disable writers and
+workers until the inventory matches originals and thumbnails, then check
+visibility and a sample download before switching traffic. Keep the old
+destinations intact until recovery and deletion checks pass. Treat missing
+objects as a partial recovery.
+
+The gallery and map request `/ws/feed?mode=refresh`. A hint, lag or reconnect
+causes a fresh authorized read. Legacy subscribers still receive only visible
+IDs. Hiding a photo removes it from discovery. An existing public object URL
+can still work after withdrawal. For origin revocation, provision private
+storage, authorize each read or issue short-lived signed URLs, migrate the
+analysis reader, then disable the public origin and purge CDN copies. Check
+that shared photos still work before deleting any object.
 
 Before release, back up PostgreSQL, review migration compatibility, set secrets,
 match the configured worker count to deployment, and verify TLS and routing.

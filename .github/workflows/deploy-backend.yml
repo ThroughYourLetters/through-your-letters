@@ -4,16 +4,22 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      redeploy:
+        description: Request a fresh Render deploy of main before verification
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: verify-render-release
+  group: verify-render-release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -21,4 +27,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
+      - name: Request a manual Render deployment
+        if: inputs.redeploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          test -n "$HOOK" || { echo "::error::Render deploy hook is not configured"; exit 1; }
+          curl --fail --silent --output /dev/null --proto '=https' \
+            --connect-timeout 10 --max-time 30 --request POST "$HOOK"
       - run: node scripts/check-release.mjs "$GITHUB_SHA"

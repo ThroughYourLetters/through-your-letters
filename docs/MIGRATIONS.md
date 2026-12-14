@@ -88,6 +88,21 @@ migrations, and SQLx query checks against its disposable PostGIS service.
   switching over. Coordinate writes during recovery; restoring a backup can lose
   records written after that backup.
 
+## Publication history
+
+The trigger in `20261214000001_publication_history.sql` attributes new status
+changes without rewriting earlier history. A rollback binary must include
+this migration and support the verified collections alias. A binary built
+before either change can reject a database that has already been upgraded.
+
+On 14 December 2026, the unmodified API from `e5492b8` started on an isolated
+restore of encrypted backup run `49135314681`. The archive, encrypted payload,
+dump and manifest checks passed. Both collections versions remained intact,
+one forward migration ran, and the cache epoch changed. Readiness returned
+200, gallery counts matched and a synthetic rejected photo returned 404.
+This drill covered database recovery with no external network access. It did
+not exercise a production cutover or restore media.
+
 ## Contributor-selected locations
 
 `20261117000001_contributor_locations.sql` adds optional location metadata,
