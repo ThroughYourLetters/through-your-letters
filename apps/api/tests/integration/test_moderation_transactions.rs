@@ -188,3 +188,51 @@ async fn account_deletion_waits_for_a_moderation_transaction_without_deadlocking
             .unwrap();
     assert_eq!(row, (None, "Anonymous".into(), "APPROVED".into()));
 }
+
+#[sqlx::test]
+async fn reporting_requires_current_public_visibility(pool: PgPool) {
+    let f = Fixture::new(&pool).await;
+    let id = f.ids[0];
+    sqlx::query("UPDATE letterings SET status='PENDING',report_count=2 WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let report = || {
+        request(
+            "POST",
+            &format!("/api/v1/letterings/{id}/report"),
+            &f.token,
+            json!({"reason":"Needs review"}),
+        )
+    };
+    let before = snapshot(&pool, id).await;
+    assert_eq!(
+        send(&f.app.app, report()).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(snapshot(&pool, id).await, before);
+    let other = f.ids[1];
+    sqlx::query("UPDATE letterings SET report_count=2 WHERE id=$1")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(
+            &f.app.app,
+            request(
+                "POST",
+                &format!("/api/v1/letterings/{other}/report"),
+                &f.token,
+                json!({"reason":"Needs review"})
+            )
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let history:(String,String)=sqlx::query_as("SELECT actor_type,reason FROM lettering_status_history WHERE lettering_id=$1 AND to_status='REPORTED'")
+        .bind(other).fetch_one(&pool).await.unwrap();
+    assert_eq!(history, ("AUTO".into(), "Report threshold reached".into()));
+}

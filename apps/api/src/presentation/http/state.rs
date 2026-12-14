@@ -40,3 +40,15 @@ pub struct AppState {
     pub social_repo: Arc<SqlxSocialRepository>,
     pub ws_broadcaster: Arc<broadcast::Sender<String>>,
 }
+
+impl axum::extract::FromRef<AppState> for PgPool {
+    fn from_ref(state: &AppState) -> Self {
+        state.db.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Arc<SqlxLetteringRepository> {
+    fn from_ref(state: &AppState) -> Self {
+        state.lettering_repo.clone()
+    }
+}

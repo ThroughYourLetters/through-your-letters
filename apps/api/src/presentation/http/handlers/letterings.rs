@@ -1,3 +1,4 @@
+use crate::infrastructure::repositories::sqlx_lettering_repository::SqlxLetteringRepository;
 use crate::presentation::http::bounded_json::LimitedJson;
 use axum::{
     Json,
@@ -6,6 +7,7 @@ use axum::{
     response::{IntoResponse, Redirect},
 };
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::{
@@ -22,12 +24,11 @@ use crate::{
 };
 
 pub async fn get_lettering(
-    State(state): State<AppState>,
+    State(uploads): State<Arc<SqlxLetteringRepository>>,
     Path(id): Path<Uuid>,
     Viewer(requester_user_id): Viewer,
 ) -> Result<Json<LetteringDetailResponse>, AppError> {
-    let (lettering, is_owner) = state
-        .lettering_repo
+    let (lettering, is_owner) = uploads
         .find_readable_by_id(id, requester_user_id)
         .await
         .map_err(AppError::internal)?
@@ -145,12 +146,11 @@ pub async fn get_similar(
 }
 
 pub async fn download_lettering(
-    State(state): State<AppState>,
+    State(uploads): State<Arc<SqlxLetteringRepository>>,
     Path(id): Path<Uuid>,
     Viewer(requester): Viewer,
 ) -> Result<Redirect, AppError> {
-    let (lettering, _) = state
-        .lettering_repo
+    let (lettering, _) = uploads
         .find_readable_by_id(id, requester)
         .await
         .map_err(AppError::internal)?
@@ -222,8 +222,6 @@ pub async fn report_lettering(
     account: Account,
     LimitedJson(body): LimitedJson<ReportRequest>,
 ) -> Result<StatusCode, AppError> {
-    // Require authentication to prevent anonymous report-flooding
-
     let reason = body.reason.trim().to_string();
     if reason.is_empty() {
         return Err(AppError::BadRequest(
@@ -243,24 +241,8 @@ pub async fn report_lettering(
     )
     .await?;
 
-    // Append the reason string as a JSONB element (not a nested array)
-    let result = sqlx::query(
-        r#"UPDATE letterings
-        SET report_count = report_count + 1,
-            report_reasons = report_reasons || jsonb_build_array($2::text),
-            status = CASE WHEN report_count + 1 >= 3 THEN 'REPORTED' ELSE status END,
-            updated_at = NOW()
-        WHERE id = $1"#,
-    )
-    .bind(id)
-    .bind(&reason)
-    .execute(&state.db)
-    .await
-    .map_err(AppError::internal)?;
-
-    if result.rows_affected() == 0 {
-        return Err(AppError::NotFound("Lettering not found".to_string()));
-    }
+    crate::moderation::review::report(&state.db, id, account.id, account.session_version, &reason)
+        .await?;
 
     tracing::info!(lettering_id = %id, user = %account.id, "Lettering reported");
     Ok(StatusCode::CREATED)

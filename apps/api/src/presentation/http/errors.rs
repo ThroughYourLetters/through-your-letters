@@ -241,6 +241,20 @@ impl From<DomainError> for AppError {
 
 // === Database Error Conversion ===
 
+impl From<crate::moderation::review::ReviewError> for AppError {
+    fn from(error: crate::moderation::review::ReviewError) -> Self {
+        use crate::moderation::review::ReviewError;
+        match error {
+            ReviewError::Database(e) => e.into(),
+            ReviewError::NotFound => Self::NotFound("Lettering not found".into()),
+            ReviewError::Revoked => Self::Unauthorized,
+            ReviewError::OwnerChanged => {
+                Self::Conflict("Upload ownership changed before moderation".into())
+            }
+        }
+    }
+}
+
 impl From<sqlx::Error> for AppError {
     fn from(err: sqlx::Error) -> Self {
         match err {

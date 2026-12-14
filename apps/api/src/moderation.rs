@@ -1,4 +1,6 @@
-//! Automatic publication is allowed only while an upload remains unreviewed.
+//! Automatic publication and manual review share the upload's transaction boundary.
+pub(crate) mod review;
+
 use crate::domain::lettering::entity::LetteringStatus;
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::broadcast;

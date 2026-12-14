@@ -1,3 +1,4 @@
+use crate::moderation::review::{LetteringAction, apply_lettering_action};
 use crate::presentation::http::bounded_json::LimitedJson;
 use axum::{
     Json,
@@ -295,86 +296,42 @@ pub async fn get_moderation_queue(
 }
 
 pub async fn approve_lettering(
-    State(state): State<AppState>,
+    State(db): State<sqlx::PgPool>,
     Extension(claims): Extension<AdminClaims>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
-    apply_lettering_action(&state, id, &claims.sub, LetteringAction::Approve, "", false).await?;
+    apply_lettering_action(&db, id, &claims.sub, LetteringAction::Approve, "", false).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn reject_lettering(
-    State(state): State<AppState>,
+    State(db): State<sqlx::PgPool>,
     Extension(claims): Extension<AdminClaims>,
     Path(id): Path<Uuid>,
     LimitedJson(body): LimitedJson<RejectRequest>,
 ) -> Result<StatusCode, AppError> {
     let reason = body.reason.as_deref().unwrap_or("Rejected by admin");
-    apply_lettering_action(
-        &state,
-        id,
-        &claims.sub,
-        LetteringAction::Reject,
-        reason,
-        false,
-    )
-    .await?;
+    apply_lettering_action(&db, id, &claims.sub, LetteringAction::Reject, reason, false).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn delete_any_lettering(
-    State(state): State<AppState>,
+    State(db): State<sqlx::PgPool>,
     Extension(claims): Extension<AdminClaims>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
-    delete_as_admin(&state, id, &claims.sub, "DELETE_LETTERING").await?;
+    apply_lettering_action(&db, id, &claims.sub, LetteringAction::Delete, "", false).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// "Keep & Clear": Resets report_count to 0, clears reasons, restores status to APPROVED
 pub async fn clear_reports(
-    State(state): State<AppState>,
+    State(db): State<sqlx::PgPool>,
     Extension(claims): Extension<AdminClaims>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
-    apply_lettering_action(&state, id, &claims.sub, LetteringAction::Keep, "", false).await?;
+    apply_lettering_action(&db, id, &claims.sub, LetteringAction::Keep, "", false).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn delete_as_admin(
-    state: &AppState,
-    id: Uuid,
-    actor: &str,
-    action: &str,
-) -> Result<(), AppError> {
-    let mut tx = state.db.begin().await?;
-    // Account before upload matches account deletion's lock order.
-    let locked_owner = sqlx::query_scalar::<_, Uuid>("SELECT u.id FROM users u JOIN letterings l ON l.user_id=u.id WHERE l.id=$1 AND u.deleted_at IS NULL FOR KEY SHARE OF u")
-        .bind(id).fetch_optional(&mut *tx).await?;
-    let owner = sqlx::query_scalar::<_, Option<Uuid>>(
-        "SELECT user_id FROM letterings WHERE id=$1 FOR UPDATE",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Lettering not found".into()))?;
-    if let Some(owner) = owner {
-        if Some(owner) != locked_owner {
-            return Err(AppError::Conflict(
-                "Upload ownership changed before deletion".into(),
-            ));
-        }
-        sqlx::query("INSERT INTO notifications(id,user_id,type,title,body,metadata) VALUES($1,$2,'MODERATION_DELETED','Your upload was deleted','Your lettering contribution was removed by moderation.',$3)")
-            .bind(Uuid::now_v7()).bind(owner).bind(serde_json::json!({"lettering_id":id})).execute(&mut *tx).await?;
-    }
-    sqlx::query("INSERT INTO admin_audit_logs(id,admin_sub,action,lettering_id,metadata) VALUES($1,$2,$3,$4,'{}'::jsonb)")
-        .bind(Uuid::now_v7()).bind(actor).bind(action).bind(id).execute(&mut *tx).await?;
-    sqlx::query!("DELETE FROM letterings WHERE id = $1", id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    state.cache.invalidate().await;
-    Ok(())
 }
 
 pub async fn get_stats(State(state): State<AppState>) -> Result<Json<StatsResponse>, AppError> {
@@ -489,7 +446,7 @@ pub async fn list_audit_logs(
 }
 
 pub async fn bulk_lettering_action(
-    State(state): State<AppState>,
+    State(db): State<sqlx::PgPool>,
     Extension(claims): Extension<AdminClaims>,
     LimitedJson(body): LimitedJson<BulkLetteringActionRequest>,
 ) -> Result<Json<BulkActionResponse>, AppError> {
@@ -521,11 +478,11 @@ pub async fn bulk_lettering_action(
     let mut processed = 0;
     let mut failed_items = Vec::new();
     for id in body.ids.iter().copied() {
-        match apply_lettering_action(&state, id, &claims.sub, action, reason, true).await {
+        match apply_lettering_action(&db, id, &claims.sub, action, reason, true).await {
             Ok(()) => processed += 1,
             Err(error) => failed_items.push(BulkActionFailure {
                 id,
-                error: error.user_message(),
+                error: AppError::from(error).user_message(),
             }),
         }
     }
@@ -535,105 +492,4 @@ pub async fn bulk_lettering_action(
         failed: failed_items.len(),
         failed_items,
     }))
-}
-
-#[derive(Clone, Copy)]
-enum LetteringAction {
-    Approve,
-    Reject,
-    Keep,
-    Delete,
-}
-
-impl LetteringAction {
-    fn audit(self, bulk: bool) -> &'static str {
-        match (self, bulk) {
-            (Self::Approve, false) => "APPROVE_LETTERING",
-            (Self::Approve, true) => "BULK_APPROVE_LETTERING",
-            (Self::Reject, false) => "REJECT_LETTERING",
-            (Self::Reject, true) => "BULK_REJECT_LETTERING",
-            (Self::Keep, false) => "CLEAR_REPORTS",
-            (Self::Keep, true) => "BULK_CLEAR_REPORTS",
-            (Self::Delete, false) => "DELETE_LETTERING",
-            (Self::Delete, true) => "BULK_DELETE_LETTERING",
-        }
-    }
-}
-
-/// Commit each decision with its audit and owner notification, including in a bulk request.
-async fn apply_lettering_action(
-    state: &AppState,
-    id: Uuid,
-    actor: &str,
-    action: LetteringAction,
-    reason: &str,
-    bulk: bool,
-) -> Result<(), AppError> {
-    let (status, moderation_reason, notification, title, body) = match action {
-        LetteringAction::Approve => (
-            "APPROVED",
-            if bulk {
-                "Approved by bulk moderation"
-            } else {
-                "Approved by moderation"
-            },
-            "MODERATION_APPROVED",
-            "Your upload was approved",
-            "Your lettering contribution has been approved and is now publicly visible.",
-        ),
-        LetteringAction::Reject => (
-            "REJECTED",
-            reason,
-            "MODERATION_REJECTED",
-            "Your upload was rejected",
-            "Your lettering contribution was rejected by moderation.",
-        ),
-        LetteringAction::Keep => (
-            "APPROVED",
-            "Reports cleared after moderator review",
-            "REPORTS_CLEARED",
-            "Reports cleared on your upload",
-            "Moderator reviewed and cleared reports on your lettering contribution.",
-        ),
-        LetteringAction::Delete => {
-            return delete_as_admin(state, id, actor, action.audit(bulk)).await;
-        }
-    };
-    let mut tx = state.db.begin().await?;
-    // Lock the account before the upload, matching account deletion and metadata edits.
-    let locked_owner = sqlx::query_scalar::<_, Uuid>("SELECT u.id FROM users u JOIN letterings l ON l.user_id=u.id WHERE l.id=$1 AND u.deleted_at IS NULL FOR KEY SHARE OF u")
-        .bind(id).fetch_optional(&mut *tx).await?;
-    let owner = sqlx::query_scalar::<_, Option<Uuid>>(
-        "SELECT user_id FROM letterings WHERE id=$1 FOR UPDATE",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Lettering not found".into()))?;
-    if owner.is_some() && owner != locked_owner {
-        return Err(AppError::Conflict(
-            "Upload ownership changed before moderation".into(),
-        ));
-    }
-    sqlx::query("UPDATE letterings SET status=$2,moderation_reason=$3,moderated_by=$4,moderated_at=NOW(),updated_at=NOW(),report_count=CASE WHEN $5 THEN 0 ELSE report_count END,report_reasons=CASE WHEN $5 THEN '[]'::jsonb ELSE report_reasons END WHERE id=$1")
-        .bind(id).bind(status).bind(moderation_reason).bind(actor).bind(matches!(action, LetteringAction::Keep))
-        .execute(&mut *tx).await?;
-    let metadata = if matches!(action, LetteringAction::Reject) {
-        serde_json::json!({"reason":reason})
-    } else {
-        serde_json::json!({})
-    };
-    sqlx::query("INSERT INTO admin_audit_logs(id,admin_sub,action,lettering_id,metadata) VALUES($1,$2,$3,$4,$5)")
-        .bind(Uuid::now_v7()).bind(actor).bind(action.audit(bulk)).bind(id).bind(&metadata)
-        .execute(&mut *tx).await?;
-    if let Some(owner) = owner {
-        let mut metadata = metadata;
-        metadata["lettering_id"] = serde_json::json!(id);
-        sqlx::query("INSERT INTO notifications(id,user_id,type,title,body,metadata) VALUES($1,$2,$3,$4,$5,$6)")
-            .bind(Uuid::now_v7()).bind(owner).bind(notification).bind(title).bind(body).bind(metadata)
-            .execute(&mut *tx).await?;
-    }
-    tx.commit().await?;
-    state.cache.invalidate().await;
-    Ok(())
 }
