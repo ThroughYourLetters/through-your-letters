@@ -70,7 +70,7 @@ const until = async (condition) => {
       await context.route("https://*.tile.openstreetmap.org/**", (route) =>
         route.abort(),
       );
-      await context.routeWebSocket("**/ws/feed", () => {});
+      await context.routeWebSocket("**/ws/feed*", () => {});
       const searches = [],
         uploads = [],
         edits = [],

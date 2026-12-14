@@ -1,3 +1,4 @@
+import { usePublicRefresh } from "../hooks/usePublicRefresh";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -189,6 +190,7 @@ export default function LeafletMap({
   center?: [number, number];
   zoom?: number;
 }) {
+  usePublicRefresh();
   const { selectedCityId } = useCityStore();
   const [params] = useSearchParams();
   const script = params.get("script") || undefined,

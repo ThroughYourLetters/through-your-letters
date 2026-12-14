@@ -88,7 +88,7 @@ const collection = (n, account) => ({
       await context.route("https://fonts.googleapis.com/**", (route) =>
         route.abort(),
       );
-      await context.routeWebSocket("**/ws/feed", () => {});
+      await context.routeWebSocket("**/ws/feed*", () => {});
       let failCollections = true,
         failSave = true,
         failSearch = true,

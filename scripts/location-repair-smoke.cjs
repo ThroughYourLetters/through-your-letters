@@ -33,7 +33,7 @@ const record = (id) => ({
       await context.addInitScript(() =>
         sessionStorage.setItem("ttl_admin_token", "fixture"),
       );
-      await context.routeWebSocket("**/ws/feed", () => {});
+      await context.routeWebSocket("**/ws/feed*", () => {});
       await context.route("https://fonts.googleapis.com/**", (r) => r.abort());
       let failReport = true,
         empty = false,

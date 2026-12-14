@@ -41,7 +41,7 @@ const until = async (condition) => {
       await context.route("https://fonts.googleapis.com/**", (route) =>
         route.abort(),
       );
-      await context.routeWebSocket("**/ws/feed", () => {});
+      await context.routeWebSocket("**/ws/feed*", () => {});
       const requests = [];
       const held = [];
       const policy = {};

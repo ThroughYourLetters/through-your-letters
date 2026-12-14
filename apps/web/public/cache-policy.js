@@ -1,5 +1,7 @@
 /* global self, caches */
-/* Remove API responses cached by earlier releases, including private data. */
+/* Retire legacy responses and photos that may have been withdrawn. */
 self.addEventListener("activate", (event) => {
-  event.waitUntil(caches.delete("api-cache"));
+  event.waitUntil(
+    Promise.all([caches.delete("api-cache"), caches.delete("r2-images")]),
+  );
 });

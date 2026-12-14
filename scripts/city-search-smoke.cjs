@@ -22,7 +22,7 @@ const city = (name) => ({
         viewport: { width, height: 900 },
         serviceWorkers: "block",
       });
-      await context.routeWebSocket("**/ws/feed", () => {});
+      await context.routeWebSocket("**/ws/feed*", () => {});
       await context.route("https://fonts.googleapis.com/**", (route) =>
         route.abort(),
       );

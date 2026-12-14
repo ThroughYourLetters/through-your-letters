@@ -7,8 +7,14 @@ use axum::{
 };
 use std::sync::Arc;
 
+#[derive(Clone)]
+pub struct PublicChanges {
+    pub cache: Arc<ResponseCache>,
+    pub feed: Arc<tokio::sync::broadcast::Sender<String>>,
+}
+
 pub async fn cache_policy(
-    State(cache): State<Arc<ResponseCache>>,
+    State(changes): State<PublicChanges>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -22,9 +28,21 @@ pub async fn cache_policy(
         || path.starts_with("/api/v1/admin/letterings/")
         || path.starts_with("/api/v1/admin/region-policies/")
         || path.starts_with("/api/v1/me/letterings/");
+    let changes_visibility = path == "/api/v1/me/account"
+        || path.starts_with("/api/v1/admin/region-policies/")
+        || path.starts_with("/api/v1/admin/letterings/")
+        || path.starts_with("/api/v1/me/letterings/")
+        || path.starts_with("/api/v1/admin/location-repairs/") && path.ends_with("/apply")
+        || path.starts_with("/api/v1/letterings/")
+            && (path.ends_with("/report") || request.method() == Method::DELETE);
     let mut response = next.run(request).await;
-    if is_write && affects_gallery && response.status().is_success() {
-        cache.invalidate().await;
+    if is_write && response.status().is_success() {
+        if affects_gallery || changes_visibility {
+            changes.cache.invalidate().await;
+        }
+        if changes_visibility {
+            let _ = changes.feed.send(r#"{"type":"REFRESH"}"#.into());
+        }
     }
     if is_api {
         // Public responses are cached explicitly in memory on the server.
@@ -56,7 +74,13 @@ mod tests {
             )
             .route("/api/v1/auth/me", get(|| async { "private" }))
             .route("/health", get(|| async { "healthy" }))
-            .layer(middleware::from_fn_with_state(cache, cache_policy))
+            .layer(middleware::from_fn_with_state(
+                PublicChanges {
+                    cache,
+                    feed: Arc::new(tokio::sync::broadcast::channel(8).0),
+                },
+                cache_policy,
+            ))
     }
 
     #[tokio::test]

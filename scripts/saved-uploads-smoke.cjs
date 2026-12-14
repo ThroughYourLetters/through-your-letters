@@ -44,7 +44,7 @@ const root = path.resolve(__dirname, "..");
     await context.route("https://fonts.googleapis.com/**", (route) =>
       route.abort(),
     );
-    await context.routeWebSocket("**/ws/feed", () => {});
+    await context.routeWebSocket("**/ws/feed*", () => {});
     let status = 400;
     const attempts = [];
     await context.route("**/api/v1/**", (route) => {

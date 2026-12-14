@@ -37,6 +37,11 @@ const { chromium } = require("playwright");
     page.setDefaultTimeout(20000);
     await page.goto(`${origin}/cache-policy.js`);
     await page.evaluate(async () => {
+      const photos = await caches.open("r2-images");
+      await photos.put(
+        "https://images.r2.dev/withdrawn.jpg",
+        new Response("old photo"),
+      );
       const cache = await caches.open("api-cache");
       await cache.put(
         "/api/v1/auth/me",
@@ -47,6 +52,7 @@ const { chromium } = require("playwright");
     await page.waitForFunction(
       () => navigator.serviceWorker.controller !== null,
     );
+    assert.equal(await page.evaluate(() => caches.has("r2-images")), false);
     assert.equal(
       await page.evaluate(() => caches.has("api-cache")),
       false,

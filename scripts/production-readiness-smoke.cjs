@@ -30,7 +30,7 @@ const item = (n) => ({
       });
       const searches = [];
       await context.route("https://fonts.googleapis.com/**", (r) => r.abort());
-      await context.routeWebSocket("**/ws/feed", () => {});
+      await context.routeWebSocket("**/ws/feed*", () => {});
       await context.route("**/api/v1/**", async (route) => {
         const u = new URL(route.request().url());
         let data = [];
