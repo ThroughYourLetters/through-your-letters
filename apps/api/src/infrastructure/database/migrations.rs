@@ -36,9 +36,8 @@ pub async fn run_migrations(pool: &PgPool, ignore_missing: bool) -> Result<(), M
             "Migration recovery override enabled: applied versions absent from this binary will be ignored"
         );
     }
-    migrator
-        .set_ignore_missing(ignore_missing)
-        .set_locking(false);
+    migrator.set_ignore_missing(ignore_missing);
+    migrator.set_locking(false);
     migrator.run(&mut *conn).await?;
     conn.unlock().await
 }
