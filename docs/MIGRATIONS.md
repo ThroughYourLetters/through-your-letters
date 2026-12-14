@@ -12,6 +12,14 @@ only permits applied versions absent from the binary; it does not permit changed
 checksums or failed history. Startup logs a warning when this recovery override is
 enabled. It is not an ordinary deployment or rollback setting.
 
+## Historical collections records
+
+Early backups can contain versions `20260212000001` and `20260212000002`.
+The API accepts this pair only when both succeeded and both checksums match
+the bundled collections SQL. It preserves both rows. New installs record only
+`20260212000002`. Use the API to upgrade these restores because the SQLx CLI
+has no record of the duplicate. Keep the recovery override disabled.
+
 ## Adding migrations
 
 Applied SQL files are immutable. Add a new forward migration with a unique version

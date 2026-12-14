@@ -478,6 +478,13 @@ try {
     sql(`SELECT status FROM letterings WHERE id='${photo}'`, "restored_smoke"),
     "REJECTED",
   );
+  // Early production backups recorded the same collections migration twice.
+  sql(
+    `INSERT INTO _sqlx_migrations(version, description, success, checksum, execution_time)
+     SELECT 20260212000001, description, success, checksum, execution_time
+     FROM _sqlx_migrations WHERE version=20260212000002`,
+    "restored_smoke",
+  );
   startReplica(names.restored, "restored_smoke");
   const restored = origin(names.restored, 3000);
   await waitForHttp(`${restored}/health`, apiHealthy);
@@ -489,7 +496,7 @@ try {
         "restored_smoke",
       ),
     ),
-    migrationCount,
+    migrationCount + 1,
   );
   const report = {
     scope: "disposable_containers",
