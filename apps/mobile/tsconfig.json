@@ -24,7 +24,6 @@
   "include": ["src", "capacitor.config.ts"],
   "references": [
     { "path": "../../packages/types" },
-    { "path": "../../packages/utils" },
     { "path": "../../packages/validation" }
   ]
 }
