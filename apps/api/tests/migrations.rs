@@ -257,3 +257,56 @@ async fn failed_history_is_rejected_even_with_recovery_override(pool: PgPool) {
         ));
     }
 }
+
+#[sqlx::test(migrations = false)]
+async fn restored_collections_pair_requires_both_original_checksums(pool: PgPool) {
+    run_migrations(&pool, false).await.unwrap();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations(version, description, success, checksum, execution_time)
+        SELECT 20260212000001, description, success, checksum, execution_time
+        FROM _sqlx_migrations WHERE version=20260212000002",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let restored = history(&pool).await;
+    for _ in 0..2 {
+        run_migrations(&pool, false).await.unwrap();
+        assert_eq!(history(&pool).await, restored);
+    }
+    sqlx::query("UPDATE _sqlx_migrations SET success=false WHERE version=20260212000001")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        run_migrations(&pool, false).await,
+        Err(MigrateError::Dirty(20260212000001))
+    ));
+    sqlx::query(
+        "UPDATE _sqlx_migrations SET success=true, checksum='bad' WHERE version=20260212000001",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for recovery in [false, true] {
+        assert!(matches!(
+            run_migrations(&pool, recovery).await,
+            Err(MigrateError::VersionMismatch(20260212000001))
+        ));
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn lone_legacy_version_cannot_trigger_a_second_install(pool: PgPool) {
+    run_migrations(&pool, false).await.unwrap();
+    sqlx::query("UPDATE _sqlx_migrations SET version=20260212000001 WHERE version=20260212000002")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let original = history(&pool).await;
+    assert!(matches!(
+        run_migrations(&pool, false).await,
+        Err(MigrateError::VersionMissing(20260212000001))
+    ));
+    assert_eq!(history(&pool).await, original);
+}
