@@ -178,7 +178,23 @@ async fn admin_actions_update_counts_report_partial_success_and_remove_comments(
     assert_eq!(result, json!({"processed":0,"upserted":0,"failed":0}));
     let docs = f.get("/api/v1/docs", false).await;
     assert_eq!(docs["openapi"], "3.0.0");
-    assert!(docs["paths"]["/api/v1/letterings/upload"]["post"].is_object());
+    let paths = &docs["paths"];
+    for path in paths.as_object().unwrap().values() {
+        for operation in path.as_object().unwrap().values() {
+            assert!(!operation["responses"].as_object().unwrap().is_empty());
+        }
+    }
+    let upload = &paths["/api/v1/letterings/upload"]["post"];
+    assert_eq!(upload["parameters"][0]["name"], "Idempotency-Key");
+    assert!(upload["responses"]["409"].is_object());
+    assert!(upload["responses"]["413"].is_object());
+    assert!(docs["components"]["responses"]["429"]["headers"]["Retry-After"].is_object());
+    assert!(paths["/api/v1/admin/metrics"]["get"]["security"][0]["administrator"].is_array());
+    assert!(
+        paths["/api/v1/letterings/{id}/download"]["get"]["responses"]["307"]["headers"]["Location"]
+            .is_object()
+    );
+    assert!(paths["/api/v1/cities/select"]["post"]["requestBody"].is_object());
 }
 
 #[sqlx::test]
