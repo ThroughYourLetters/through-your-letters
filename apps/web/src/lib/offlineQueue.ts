@@ -1,4 +1,9 @@
-import type { ChosenLocation } from "@ttl/types";
+import {
+  sendUpload,
+  retryTime,
+  type UploadData,
+} from "../features/uploads/transport";
+import { ApiError } from "./http";
 import { API_BASE_URL } from "../constants";
 import {
   captureUserSession,
@@ -32,17 +37,8 @@ const activeReplays = new Map<string, Promise<number>>();
 type Issue =
   "session" | "rate_limit" | "invalid" | "too_large" | "network" | "server";
 type StoredState = "queued" | "blocked" | "failed";
-interface UploadData {
-  requestKey?: string;
-  imageBlob: Blob;
-  fileName: string;
-  contributorTag: string;
-  pinCode: string;
-  description: string;
-  cityId: string;
-  location?: ChosenLocation | null;
-}
-interface QueuedUpload extends UploadData {
+type Draft = Omit<UploadData, "requestKey"> & { requestKey?: string };
+interface QueuedUpload extends Draft {
   id: number;
   ownerId: string;
   createdAt: number;
@@ -155,7 +151,7 @@ async function inStore<T>(
   }
 }
 
-export async function enqueueUpload(data: UploadData): Promise<void> {
+export async function enqueueUpload(data: Draft): Promise<void> {
   const session = captureUserSession();
   if (!session.user) throw new Error("Sign in before saving an upload");
   await inStore<void>(session, "readwrite", (store, done, fail) => {
@@ -418,20 +414,6 @@ async function finishClaim(
   return updated;
 }
 
-function retryTime(response: Response): number {
-  const header = response.headers.get("Retry-After")?.trim();
-  const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : NaN;
-  const parsed = header && !Number.isFinite(delay) ? Date.parse(header) : NaN;
-  if (
-    Number.isFinite(delay) &&
-    delay >= 0 &&
-    delay <= Number.MAX_SAFE_INTEGER - Date.now()
-  )
-    return Date.now() + delay;
-  if (Number.isFinite(parsed)) return Math.max(Date.now(), parsed);
-  return Date.now() + webLimits.offline_retry_delay_seconds * 1000;
-}
-
 async function replayUploads(
   session: UserSession,
   exclusive: boolean,
@@ -467,49 +449,45 @@ async function replayUploads(
     const row = await claimUpload(session, Number(id), exclusive);
     if (!row) continue;
     changed();
-    const form = new FormData();
-    form.append("image", row.imageBlob, row.fileName);
-    form.append("contributor_tag", row.contributorTag);
-    form.append("pin_code", row.pinCode);
-    form.append("description", row.description);
-    form.append("city_id", row.cityId);
-    if (row.location) form.append("location", JSON.stringify(row.location));
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    session.signal.addEventListener("abort", abort, { once: true });
-    const timeout = window.setTimeout(abort, uploadTimeoutMs);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/letterings/upload`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${session.token}`,
-          "Idempotency-Key": row.requestKey!,
-        },
-        body: form,
-        signal: controller.signal,
-      });
-      if (!isCurrentUserSession(session)) throw sessionChanged();
-      if (response.ok) {
-        if (await finishClaim(session, row, "uploaded")) synced++;
-      } else if (response.status === 401) {
-        await finishClaim(session, row, { state: "blocked", issue: "session" });
-        expireUserSession(session);
-        break;
-      } else if (response.status === 429) {
-        await finishClaim(session, row, {
-          state: "blocked",
-          issue: "rate_limit",
-          retryAfter: retryTime(response),
-        });
-        break;
-      } else if (response.status >= 500) {
-        await finishClaim(session, row, { state: "blocked", issue: "server" });
-        break;
-      } else
+      try {
+        await sendUpload(
+          API_BASE_URL,
+          { ...row, requestKey: row.requestKey! },
+          session,
+        );
+      } catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        if (error.status === 401) {
+          await finishClaim(session, row, {
+            state: "blocked",
+            issue: "session",
+          });
+          expireUserSession(session);
+          break;
+        }
+        if (error.status === 429) {
+          await finishClaim(session, row, {
+            state: "blocked",
+            issue: "rate_limit",
+            retryAfter: retryTime(error),
+          });
+          break;
+        }
+        if (error.status >= 500) {
+          await finishClaim(session, row, {
+            state: "blocked",
+            issue: "server",
+          });
+          break;
+        }
         await finishClaim(session, row, {
           state: "failed",
-          issue: response.status === 413 ? "too_large" : "invalid",
+          issue: error.status === 413 ? "too_large" : "invalid",
         });
+        continue;
+      }
+      if (await finishClaim(session, row, "uploaded")) synced++;
     } catch {
       // If release fails, the fenced claim remains recoverable through lease expiry.
       await finishClaim(
@@ -519,9 +497,6 @@ async function replayUploads(
         !isCurrentUserSession(session),
       ).catch(() => {});
       break;
-    } finally {
-      window.clearTimeout(timeout);
-      session.signal.removeEventListener("abort", abort);
     }
   }
   return isCurrentUserSession(session) ? synced : 0;

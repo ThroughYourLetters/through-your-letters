@@ -1,4 +1,4 @@
-import type { AuthUser } from "./api";
+import type { AuthUser } from "@ttl/types";
 
 export const USER_SESSION_KEY = "ttl_user_token";
 export const ADMIN_SESSION_KEY = "ttl_admin_token";

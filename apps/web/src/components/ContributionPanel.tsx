@@ -15,8 +15,14 @@ import {
 import { useToastStore } from "../store/useToastStore";
 import { useCityStore } from "../store/useCityStore";
 import { enqueueUpload } from "../lib/offlineQueue";
-import { api } from "../lib/api";
-import { captureUserSession, isCurrentUserSession } from "../lib/userSession";
+import { API_BASE_URL } from "../constants";
+import { ApiError } from "../lib/http";
+import { sendUpload } from "../features/uploads/transport";
+import {
+  captureUserSession,
+  isCurrentUserSession,
+  expireUserSession,
+} from "../lib/userSession";
 
 type FileStatus = "pending" | "uploading" | "done" | "saved" | "error";
 
@@ -206,6 +212,16 @@ const ContributionPanel: React.FC<{
     }
     setLoading(true);
 
+    const uploadData = (entry: FileEntry) => ({
+      requestKey: entry.requestKey,
+      imageBlob: entry.file,
+      fileName: entry.file.name,
+      contributorTag: form.name.trim(),
+      pinCode: postal.data,
+      description: form.desc,
+      cityId: selectedCityId,
+      location: chosenLocation,
+    });
     if (saveForLater || !navigator.onLine) {
       let queued = 0;
       let failed = 0;
@@ -213,16 +229,7 @@ const ContributionPanel: React.FC<{
         if (entry.status === "done" || entry.status === "saved") continue;
         if (!isCurrentUserSession(session)) return;
         try {
-          await enqueueUpload({
-            requestKey: entry.requestKey,
-            imageBlob: entry.file,
-            fileName: entry.file.name,
-            contributorTag: form.name.trim(),
-            pinCode: postal.data,
-            description: form.desc,
-            cityId: selectedCityId,
-            location: chosenLocation,
-          });
+          await enqueueUpload(uploadData(entry));
           if (!isCurrentUserSession(session)) return;
           setFiles((previous) =>
             previous.map((file) =>
@@ -286,17 +293,12 @@ const ContributionPanel: React.FC<{
         ),
       );
 
-      const formData = new FormData();
-      formData.append("image", submissions[i].file);
-      formData.append("contributor_tag", form.name.trim());
-      formData.append("pin_code", postal.data);
-      formData.append("description", form.desc);
-      formData.append("city_id", selectedCityId);
-      if (chosenLocation)
-        formData.append("location", JSON.stringify(chosenLocation));
-
       try {
-        const result = await api.upload(formData, submissions[i].requestKey);
+        const result = await sendUpload(
+          API_BASE_URL,
+          uploadData(submissions[i]),
+          session,
+        );
         if (!isCurrentUserSession(session)) return;
         if (result.location_source === "unresolved") unresolvedCount++;
         setFiles((prev) =>
@@ -309,7 +311,11 @@ const ContributionPanel: React.FC<{
           err instanceof Error
             ? err.message
             : "Upload failed. Check image format and fields.";
-        if (message.includes("429") || message.toLowerCase().includes("rate")) {
+        if (err instanceof ApiError && err.status === 401) {
+          expireUserSession(session);
+          return;
+        }
+        if (err instanceof ApiError && err.status === 429) {
           rateLimited = true;
         }
         setFiles((prev) =>

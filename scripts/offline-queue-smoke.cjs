@@ -27,6 +27,22 @@ const transpile = (source) =>
 const sessionSource = transpile(
   fs.readFileSync(path.join(root, "apps/web/src/lib/userSession.ts"), "utf8"),
 );
+const librarySource = (file) =>
+  transpile(
+    fs
+      .readFileSync(path.join(root, "apps/web/src", file), "utf8")
+      .replace(
+        /from "(?:\.\/|\.\.\/\.\.\/lib\/)runtimeConfig"/g,
+        'from "/runtime.js"',
+      )
+      .replace(
+        /from "(?:\.\/|\.\.\/\.\.\/lib\/)userSession"/g,
+        'from "/session.js"',
+      )
+      .replace('from "../../lib/http"', 'from "/http.js"'),
+  );
+const httpSource = librarySource("lib/http.ts");
+const transportSource = librarySource("features/uploads/transport.ts");
 function moduleSource(url) {
   const backend = url.searchParams.get("backend");
   const mode = url.searchParams.get("mode");
@@ -34,7 +50,8 @@ function moduleSource(url) {
     .replace('import { API_BASE_URL } from "../constants";', "")
     .replace('from "./userSession"', 'from "/session.js"')
     .replace('from "./runtimeConfig"', 'from "/runtime.js"')
-    .replace('from "./api"', 'from "/session.js"')
+    .replace('from "./http"', 'from "/http.js"')
+    .replace('from "../features/uploads/transport"', 'from "/transport.js"')
     .replace('import { offlineDatabaseName } from "./offlineNamespace";', "")
     .replaceAll("import.meta.env.VITE_OFFLINE_BACKEND", JSON.stringify(backend))
     .replaceAll("import.meta.env.MODE", JSON.stringify(mode));
@@ -68,11 +85,15 @@ function moduleSource(url) {
     res.end(
       url.pathname === "/queue.js"
         ? moduleSource(url)
-        : url.pathname === "/session.js"
-          ? sessionSource
-          : url.pathname === "/runtime.js"
-            ? runtimeSource
-            : "<!doctype html><title>Offline queue fixture</title>",
+        : url.pathname === "/http.js"
+          ? httpSource
+          : url.pathname === "/transport.js"
+            ? transportSource
+            : url.pathname === "/session.js"
+              ? sessionSource
+              : url.pathname === "/runtime.js"
+                ? runtimeSource
+                : "<!doctype html><title>Offline queue fixture</title>",
     );
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -583,7 +604,7 @@ function moduleSource(url) {
           "Retry-After": "60",
           "Access-Control-Expose-Headers": "Retry-After",
         },
-        json: {},
+        json: responseStatus === 200 ? { id: "retried" } : {},
       });
     });
     const failed = await peer.evaluate(async () => {
@@ -652,6 +673,24 @@ function moduleSource(url) {
       limited.rows.map((row) => row.id),
     );
 
+    for (const [status, issue] of [
+      [409, "invalid"],
+      [413, "too_large"],
+      [503, "server"],
+    ]) {
+      responseStatus = status;
+      const retained = await peer.evaluate(async () => {
+        const queue = window.fixtureQueue;
+        await queue.enqueueUpload(window.fixtureRecord);
+        await queue.syncOfflineUploads();
+        const row = (await queue.getSavedUploads()).items[0];
+        await queue.discardSavedUpload(row.id);
+        return row;
+      });
+      assert.equal(retained.issue, issue);
+      assert.equal(retained.state, status === 503 ? "blocked" : "failed");
+    }
+
     responseStatus = 401;
     const expired = await peer.evaluate(async () => {
       const queue = window.fixtureQueue;
@@ -708,7 +747,7 @@ function moduleSource(url) {
           releaseExpired = resolve;
         });
       }
-      await route.fulfill({ json: {} });
+      await route.fulfill({ json: { id: "replacement" } });
     });
     await peer.evaluate(async () => {
       await window.fixtureQueue.enqueueUpload(window.fixtureRecord);
