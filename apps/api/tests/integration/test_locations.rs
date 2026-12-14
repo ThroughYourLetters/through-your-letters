@@ -2,7 +2,7 @@ use super::helpers::{expect_status, read_json, send, spawn_app};
 use api::{
     domain::lettering::{
         entity::*,
-        repository::{LetteringRepository, NewUpload},
+        repository::{LetteringRepository, NewUpload, Publication},
     },
     infrastructure::repositories::sqlx_lettering_repository::SqlxLetteringRepository,
 };
@@ -40,7 +40,7 @@ async fn unresolved_locations_survive_roundtrips_without_map_pins(pool: sqlx::Pg
         request: None,
         lettering: &unresolved,
         owner_id: None,
-        analysis_attempts: None,
+        publication: Publication::PendingReview,
     })
     .await
     .unwrap();
@@ -63,7 +63,7 @@ async fn unresolved_locations_survive_roundtrips_without_map_pins(pool: sqlx::Pg
         request: None,
         lettering: &postal,
         owner_id: None,
-        analysis_attempts: None,
+        publication: Publication::PendingReview,
     })
     .await
     .unwrap();

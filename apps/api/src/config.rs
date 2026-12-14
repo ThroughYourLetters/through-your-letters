@@ -34,7 +34,7 @@
 //! - `ML_MODEL_PATH`: Path to ONNX model (default: "./models/text_detector.onnx")
 //! - `ENABLE_VIRUS_SCAN`: Enable ClamAV scanning (default: false)
 //! - `RATE_LIMIT_UPLOADS_PER_IP`: Uploads per IP per day (default: 100)
-//! - `ENABLE_PENDING_AUTO_APPROVE`: Enable auto approval worker (default: true)
+//! - `ENABLE_PENDING_AUTO_APPROVE`: Enable auto approval worker (default: false)
 //! - `PENDING_AUTO_APPROVE_MINUTES`: Minutes to wait before auto-approval (default: 30)
 //! - `PENDING_AUTO_APPROVE_INTERVAL_SECONDS`: Worker check interval (default: 300)
 //! - `PENDING_AUTO_APPROVE_BATCH_SIZE`: Items per approval batch (default: 50)
@@ -233,7 +233,7 @@ impl Config {
             enable_virus_scan: env_or("ENABLE_VIRUS_SCAN", false)?,
             clamav_host: env_optional("CLAMAV_HOST")?,
             clamav_port,
-            enable_pending_auto_approve: env_or("ENABLE_PENDING_AUTO_APPROVE", true)?,
+            enable_pending_auto_approve: env_or("ENABLE_PENDING_AUTO_APPROVE", false)?,
             ignore_missing_migrations: env_or("IGNORE_MISSING_MIGRATIONS", false)?,
             allowed_origins: env_optional("ALLOWED_ORIGINS")?
                 .map(|s| {

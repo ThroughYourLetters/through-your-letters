@@ -4,10 +4,17 @@ use async_trait::async_trait;
 use std::num::NonZeroU32;
 use uuid::Uuid;
 
+#[derive(Clone, Copy)]
+pub enum Publication {
+    PendingReview,
+    Immediate,
+    AfterAnalysis(NonZeroU32),
+}
+
 pub struct NewUpload<'a> {
     pub lettering: &'a Lettering,
     pub owner_id: Option<Uuid>,
-    pub analysis_attempts: Option<NonZeroU32>,
+    pub publication: Publication,
     pub request: Option<UploadRequest<'a>>,
     pub storage_attempt: Option<UploadAttempt>,
 }

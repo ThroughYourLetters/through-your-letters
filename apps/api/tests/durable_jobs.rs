@@ -1,7 +1,7 @@
 use api::{
     domain::lettering::{
         entity::Lettering,
-        repository::{LetteringRepository, NewUpload},
+        repository::{LetteringRepository, NewUpload, Publication},
     },
     infrastructure::{
         database::migrations::run_migrations,
@@ -35,7 +35,9 @@ async fn upload(pool: &PgPool, attempts: Option<u32>) -> Uuid {
             request: None,
             lettering: &photo,
             owner_id: None,
-            analysis_attempts: attempts.map(|value| NonZeroU32::new(value).unwrap()),
+            publication: attempts.map_or(Publication::PendingReview, |value| {
+                Publication::AfterAnalysis(NonZeroU32::new(value).unwrap())
+            }),
         })
         .await
         .unwrap();
@@ -196,7 +198,7 @@ async fn concurrent_account_deletion_cannot_leave_a_new_owned_upload_or_job(pool
             request: None,
             lettering: &photo,
             owner_id: Some(owner),
-            analysis_attempts: NonZeroU32::new(3),
+            publication: Publication::AfterAnalysis(NonZeroU32::new(3).unwrap()),
         })
         .await
     });

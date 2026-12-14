@@ -854,3 +854,33 @@ async fn killed_worker_is_recovered_by_a_new_process_while_redis_is_unavailable(
             .unwrap();
     assert_eq!(attempts, 2);
 }
+
+#[sqlx::test]
+async fn age_policy_never_publishes_failed_or_incomplete_analysis(pool: PgPool) {
+    let fixture = Fixture::new(&pool).await;
+    let worker = PendingAutoApproveWorker::new(
+        pool.clone(),
+        fixture.app.ws_broadcaster.clone(),
+        1,
+        10,
+        10,
+        fixture.cache.clone(),
+    );
+    let failed = fixture.upload("PENDING", false).await;
+    let queued = fixture.upload("PENDING", false).await;
+    sqlx::query(
+        "INSERT INTO analysis_jobs (lettering_id,state,attempts,max_attempts,finished_at)
+        VALUES ($1,'failed',3,3,NOW()),($2,'ready',0,3,NULL)",
+    )
+    .bind(failed)
+    .bind(queued)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut events = fixture.app.ws_broadcaster.subscribe();
+    assert_eq!(worker.run_once().await.unwrap(), 0);
+    for id in [queued, failed] {
+        assert_eq!(snapshot(&pool, id).await.status, "PENDING");
+    }
+    assert!(matches!(events.try_recv(), Err(TryRecvError::Empty)));
+}

@@ -8,12 +8,7 @@ use sqlx::PgPool;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 
-struct AnalysisResult {
-    text: Option<String>,
-    palette: serde_json::Value,
-    style: String,
-    script: Option<String>,
-}
+use crate::moderation::{self, AnalysisResult};
 
 pub struct MlProcessor {
     cache: Arc<ResponseCache>,
@@ -235,28 +230,14 @@ impl MlProcessor {
             tx.commit().await?;
             return Ok(());
         };
-        let style_confidence: Option<f32> = None;
-        let result = sqlx::query!(
-            "UPDATE letterings SET detected_text = $1, ml_color_palette = $2, ml_style = $3, ml_script = $4, ml_confidence = $5, status = 'APPROVED', updated_at = NOW() WHERE id = $6 AND status = 'PENDING' AND moderated_at IS NULL",
-            analysis.text.as_deref(), &analysis.palette, &analysis.style, analysis.script.as_deref(), style_confidence, job.lettering_id
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| anyhow::anyhow!(
-            "Failed to persist ML results for lettering {}: {}",
-            job.lettering_id, e
-        ))?;
-
+        let published = moderation::approve_analysis(&mut tx, job.lettering_id, analysis).await?;
         tx.commit().await?;
-        if result.rows_affected() == 0 {
+        if !published {
             return Ok(());
         }
         self.cache.invalidate().await;
 
-        // No receivers is normal when no client is connected.
-        let _ = self
-            .broadcaster
-            .send(serde_json::json!({"type": "PROCESSED", "id": job.lettering_id}).to_string());
+        moderation::notify_published(&self.broadcaster, job.lettering_id);
 
         tracing::info!(lettering_id = %job.lettering_id, "ML processing completed successfully");
 

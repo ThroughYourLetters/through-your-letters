@@ -781,7 +781,11 @@ include `ocr`.
 Automatic approval only changes unreviewed `PENDING` uploads to `APPROVED`.
 ML retries, delayed results, and optional age-based approval preserve moderator
 decisions. A failed job write rolls back its upload and ownership. Disabling ML
-keeps immediate approval for new, unreviewed uploads.
+keeps immediate approval for new, unreviewed uploads in the creation transaction.
+Replaying the receipt never changes the decision. Age approval defaults to off.
+When enabled it skips uploads with analysis jobs, including exhausted attempts.
+Retry failed jobs or use manual moderation. New automatic history entries record
+the policy as the actor and preserve the contributor as the owner.
 
 ## Failed jobs
 

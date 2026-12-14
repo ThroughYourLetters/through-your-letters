@@ -5,7 +5,7 @@ mod helpers;
 use api::{
     domain::lettering::{
         entity::{Lettering, ThumbnailUrls},
-        repository::{LetteringRepository, NewUpload, UploadRequest},
+        repository::{LetteringRepository, NewUpload, Publication, UploadRequest},
     },
     infrastructure::repositories::sqlx_lettering_repository::SqlxLetteringRepository,
 };
@@ -319,7 +319,7 @@ async fn competing_request_keys_commit_only_one_upload_and_job(pool: sqlx::PgPoo
                 storage_attempt: None,
                 lettering: &photo,
                 owner_id: None,
-                analysis_attempts: NonZeroU32::new(3),
+                publication: Publication::AfterAnalysis(NonZeroU32::new(3).unwrap()),
                 request: Some(UploadRequest {
                     key,
                     payload_hash: &hash,
@@ -358,4 +358,36 @@ async fn invalid_and_repeated_request_headers_fail_before_storage(pool: sqlx::Pg
     );
     expect_status(send(&app.app, request).await, StatusCode::BAD_REQUEST).await;
     assert_eq!(app.storage_uploads.load(Ordering::SeqCst), 0);
+}
+
+#[sqlx::test]
+async fn replay_cannot_reapprove_a_pending_upload(pool: sqlx::PgPool) {
+    let app = spawn_app_with_config(&pool, |config| config.enable_ml_processing = false).await;
+    let (owner, token) = account(&pool).await;
+    let image = tiny_png_bytes();
+    let key = Uuid::now_v7();
+    let submit = || owned_upload(&image, key, &token);
+    let first: Value =
+        read_json(expect_status(send(&app.app, submit()).await, StatusCode::OK).await).await;
+    let id = Uuid::parse_str(first["id"].as_str().unwrap()).unwrap();
+    assert_eq!(first["status"], "approved");
+    let history: (String, Option<String>, String) = sqlx::query_as(
+        "SELECT h.actor_type,h.actor_sub,h.reason FROM lettering_status_history h JOIN letterings l ON l.id=h.lettering_id
+         WHERE h.lettering_id=$1 AND l.user_id=$2 AND h.to_status='APPROVED'")
+        .bind(id).bind(owner).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        history,
+        ("AUTO".into(), None, "Immediate publication".into())
+    );
+    sqlx::query("UPDATE letterings SET status='PENDING' WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let events = app.ws_broadcaster.subscribe();
+    let replay: Value =
+        read_json(expect_status(send(&app.app, submit()).await, StatusCode::OK).await).await;
+    assert_eq!(replay["id"], first["id"]);
+    assert_eq!(replay["status"], "pending");
+    assert!(events.is_empty());
 }
