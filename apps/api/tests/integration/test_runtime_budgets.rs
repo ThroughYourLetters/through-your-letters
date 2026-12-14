@@ -22,19 +22,42 @@ async fn configured_json_budgets_reject_large_and_slow_bodies_without_limiting_u
         config.limits.http.body_read_timeout_ms = 100;
     })
     .await;
+    let registration = send(
+        &app.app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/register")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"email":unique_email("budgets"),"password":"GoodPassword123!"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    let account: Value = read_json(expect_status(registration, StatusCode::OK).await).await;
+    let post = |path: &str| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("content-type", "application/json");
+        if path == "/api/v1/collections" {
+            request.header(
+                "authorization",
+                format!("Bearer {}", account["token"].as_str().unwrap()),
+            )
+        } else {
+            request
+        }
+    };
     for path in [
         "/api/v1/auth/register",
         "/api/v1/auth/forgot-password",
         "/api/v1/collections",
     ] {
-        let response = send(&app.app, Request::builder().method("POST").uri(path)
-            .header("content-type", "application/json")
+        let response = send(&app.app, post(path)
             .body(Body::from(json!({"email":"body@example.test","password":"GoodPassword123!","name":"budget","description":"x".repeat(5000)}).to_string())).unwrap()).await;
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE, "{path}");
-        let request = Request::builder()
-            .method("POST")
-            .uri(path)
-            .header("content-type", "application/json")
+        let request = post(path)
             .body(Body::from_stream(futures_util::stream::pending::<
                 Result<bytes::Bytes, std::io::Error>,
             >()))
