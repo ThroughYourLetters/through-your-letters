@@ -74,7 +74,29 @@ export type RevisitLink = { id: string, original_lettering_id: string, revisit_l
 
 export type RevisitsResponse = { revisits: Array<RevisitLink>, next_cursor: string | null, };
 
-export type City = { id: string, name: string, country_code: string, created_at: string, };
+export type City = { id: string, name: string, country_code: string, center_lat: number | null, center_lng: number | null, default_zoom: number | null, description: string | null, cover_image_url: string | null, is_active: boolean | null, };
+
+export type CitySuggestion = { name: string, country_code: string, center_lat: number, center_lng: number, };
+
+export type CitySelection = { q: string, name: string, country_code: string, };
+
+export type MapBounds = { west: number, south: number, east: number, north: number, };
+
+export type DensityCell = { id: string, lat: number, lng: number, count: number, thumbnail: string, bounds: MapBounds, };
+
+export type DensityResponse = { cells: Array<DensityCell>, truncated: boolean, };
+
+export type MapPhoto = { id: string, thumbnail: string, pin_code: string, lat: number, lng: number, };
+
+export type MapPhotos = { items: Array<MapPhoto>, next_cursor: string | null, };
+
+export type LocationRecord = { id: string, city_name: string, country_code: string, pin_code: string, image_url: string, lat: number | null, lng: number | null, location_source: LocationSource, location_error: string | null, updated_at: string, };
+
+export type RepairEvidence = { lat: number, lng: number, city_name: string, country_code: string, pin_code: string, source_name: string, source_url: string, reason: string, };
+
+export type RepairPreview = { repair_id: string, current: LocationRecord, evidence: RepairEvidence, };
+
+export type AppliedRepair = { id: string, lettering_id: string, reviewed_by: string, before_location: LocationRecord, after_location: LocationRecord, evidence: RepairEvidence, created_at: string, };
 
 export type Contributor = { tag: string, uploads_count: number, likes_received: number, joined_at: string, };
 

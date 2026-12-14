@@ -29,20 +29,39 @@ const city = (name) => ({
       let initialFail = true,
         worldwideFail = false;
       const requests = [];
+      const selections = [];
       await context.route("**/api/**", async (route) => {
         const url = new URL(route.request().url());
         let data = [],
           status = 200;
-        if (url.pathname === "/api/v1/cities") {
+        if (url.pathname === "/api/v1/cities/select") {
+          assert.equal(route.request().method(), "POST");
+          const selection = route.request().postDataJSON();
+          selections.push(selection);
+          data = city(selection.name);
+        } else if (
+          url.pathname === "/api/v1/cities" ||
+          url.pathname === "/api/v1/cities/suggestions"
+        ) {
           const query = url.searchParams.get("q");
-          const discover = url.searchParams.get("discover") === "true";
+          const discover = url.pathname.endsWith("/suggestions");
           requests.push({ query, discover });
           if (!query) {
             status = initialFail ? 503 : 200;
             data = [city("Bengaluru")];
           } else if (discover) {
             status = worldwideFail ? 503 : 200;
-            data = query === "Nowhere" ? [] : [city(query)];
+            data =
+              query === "Nowhere"
+                ? []
+                : [
+                    {
+                      name: query,
+                      country_code: "GB",
+                      center_lat: 51.5,
+                      center_lng: -0.12,
+                    },
+                  ];
             if (query === "Slow")
               await new Promise((resolve) => setTimeout(resolve, 1500));
           }
@@ -90,9 +109,15 @@ const city = (name) => ({
       });
       await worldwide.focus();
       await page.keyboard.press("Enter");
-      await page.getByRole("button", { name: /London.*GB/ }).click();
+      assert.equal(selections.length, 0);
+      await page
+        .getByRole("button", { name: /London.*GB.*Add and select/ })
+        .click();
       assert.equal(requests.filter((r) => r.discover).length, 1);
       await page.getByRole("button", { name: "London", exact: true }).click();
+      assert.deepEqual(selections, [
+        { q: "London", name: "London", country_code: "GB" },
+      ]);
       worldwideFail = true;
       await input.fill("Tokyo");
       await worldwide.click();
@@ -116,9 +141,8 @@ const city = (name) => ({
       const pending = page.waitForRequest((request) => {
         const url = new URL(request.url());
         return (
-          url.pathname === "/api/v1/cities" &&
-          url.searchParams.get("q") === "Slow" &&
-          url.searchParams.get("discover") === "true"
+          url.pathname === "/api/v1/cities/suggestions" &&
+          url.searchParams.get("q") === "Slow"
         );
       });
       await worldwide.click();
@@ -140,7 +164,7 @@ const city = (name) => ({
       const closing = page.waitForRequest(
         (request) =>
           request.url().includes("q=Slow") &&
-          request.url().includes("discover=true"),
+          request.url().includes("cities/suggestions"),
       );
       await worldwide.click();
       await closing;

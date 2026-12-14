@@ -12,15 +12,7 @@ import { Check, ChevronDown, Loader2, MapPin, Search } from "lucide-react";
 import { api } from "../lib/api";
 import { useCityStore } from "../store/useCityStore";
 
-interface CityOption {
-  id: string;
-  name: string;
-  country_code: string;
-  center_lat: number | null;
-  center_lng: number | null;
-  default_zoom: number | null;
-  is_active: boolean | null;
-}
+import type { City as CityOption, CitySuggestion } from "@ttl/types";
 
 const mergeUniqueCities = (base: CityOption[], incoming: CityOption[]) => {
   const byId = new Map<string, CityOption>();
@@ -36,6 +28,7 @@ const mergeUniqueCities = (base: CityOption[], incoming: CityOption[]) => {
 
 const CitySelector: React.FC = () => {
   const [cities, setCities] = useState<CityOption[]>([]);
+  const [suggestions, setSuggestions] = useState<CitySuggestion[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -82,14 +75,20 @@ const CitySelector: React.FC = () => {
       setSearching(true);
       setSearchError(null);
       try {
-        const data = await api.searchCities(query, 30, {
-          discover,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-        setCities((previous) => mergeUniqueCities(previous, data));
-        if (discover && data.length === 0)
-          setSearchError("No cities found. Try another name.");
+        if (discover) {
+          const data = await api.suggestCities(query, controller.signal);
+          if (controller.signal.aborted) return;
+          setSuggestions(data);
+          if (!data.length)
+            setSearchError("No cities found. Try another name.");
+        } else {
+          const data = await api.getCities({
+            q: query,
+            limit: Math.min(30, pageLimits.cities.max_limit),
+            signal: controller.signal,
+          });
+          if (!controller.signal.aborted) setCities(data);
+        }
       } catch {
         if (!controller.signal.aborted)
           setSearchError("Could not search cities. Try again.");
@@ -105,6 +104,8 @@ const CitySelector: React.FC = () => {
     const controller = new AbortController();
     requestRef.current = controller;
     setSearching(false);
+    setSuggestions([]);
+    setCities([]);
     setSearchError(null);
     const query = searchQuery.trim();
     // Typing must never call public geocoders.
@@ -146,6 +147,15 @@ const CitySelector: React.FC = () => {
     );
   }, [activeCities, searchQuery]);
 
+  const newCities = suggestions.filter(
+    (suggestion) =>
+      !activeCities.some(
+        (city) =>
+          city.name === suggestion.name &&
+          city.country_code === suggestion.country_code,
+      ),
+  );
+
   const selectCity = (city: CityOption | null) => {
     if (!city) {
       clearCity();
@@ -161,6 +171,29 @@ const CitySelector: React.FC = () => {
     setOpen(false);
     setSearchQuery("");
     triggerRef.current?.focus();
+  };
+
+  const saveSelection = async ({ name, country_code }: CitySuggestion) => {
+    if (searching) return;
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const saved = await api.selectCity(
+        { q: searchQuery.trim(), name, country_code },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      selectCity(saved);
+      void savedCities.refetch();
+    } catch {
+      if (!controller.signal.aborted)
+        setSearchError("Could not save this city. Search again.");
+    } finally {
+      if (!controller.signal.aborted) setSearching(false);
+    }
   };
 
   return (
@@ -253,7 +286,17 @@ const CitySelector: React.FC = () => {
                 onClick={() => selectCity(c)}
               />
             ))}
+            {newCities.map((city) => (
+              <CityRow
+                key={`${city.name}-${city.country_code}`}
+                label={city.name}
+                hint={`${city.country_code} · Add and select`}
+                active={false}
+                onClick={() => void saveSelection(city)}
+              />
+            ))}
             {visibleCities.length === 0 &&
+              newCities.length === 0 &&
               !searching &&
               !savedCities.isLoading &&
               !searchError && (

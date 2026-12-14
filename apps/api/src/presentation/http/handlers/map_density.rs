@@ -53,7 +53,8 @@ fn latitude(y: f64) -> f64 {
         .clamp(-MAX_LAT, MAX_LAT)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(ts_rs::TS, Debug, Clone, Serialize, Deserialize)]
+#[ts(rename = "MapBounds")]
 pub struct Bounds {
     pub west: f64,
     pub south: f64,
@@ -150,16 +151,18 @@ struct CellRow {
     count: i64,
     thumbnail: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(ts_rs::TS, Debug, Clone, Serialize, Deserialize)]
 pub struct DensityCell {
     pub id: String,
     pub lat: f64,
     pub lng: f64,
+    #[ts(type = "number")]
     pub count: i64,
     pub thumbnail: String,
     pub bounds: Bounds,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(ts_rs::TS, Clone, Serialize, Deserialize)]
+#[ts(rename = "DensityResponse")]
 pub struct Density {
     pub cells: Vec<DensityCell>,
     pub truncated: bool,
@@ -340,7 +343,8 @@ pub async fn summary(
     Ok(Json(response))
 }
 
-#[derive(Serialize, Deserialize, FromRow)]
+#[derive(ts_rs::TS, Serialize, Deserialize, FromRow)]
+#[ts(rename = "MapPhoto")]
 pub struct Photo {
     pub id: Uuid,
     pub thumbnail: String,
@@ -348,7 +352,8 @@ pub struct Photo {
     pub lat: f64,
     pub lng: f64,
 }
-#[derive(Serialize)]
+#[derive(ts_rs::TS, Serialize)]
+#[ts(rename = "MapPhotos")]
 pub struct Photos {
     pub items: Vec<Photo>,
     pub next_cursor: Option<Uuid>,

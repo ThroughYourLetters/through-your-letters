@@ -6,6 +6,9 @@ import type {
   LocationEdit,
   LocationSource,
   PlaceSuggestion,
+  City,
+  CitySelection,
+  CitySuggestion,
   AdminCommentItem,
   MyUploadItem,
   MyUploadTimelineResponse,
@@ -322,7 +325,6 @@ export const api = {
     countryCode?: string;
     limit?: number;
     offset?: number;
-    discover?: boolean;
     signal?: AbortSignal;
   }) {
     const url = new URL(`${API_BASE_URL}/api/v1/cities`);
@@ -336,23 +338,7 @@ export const api = {
     if (params?.offset !== undefined) {
       url.searchParams.set("offset", String(params.offset));
     }
-    if (params?.discover !== undefined) {
-      url.searchParams.set("discover", String(params.discover));
-    }
-
-    return fetchJson<
-      Array<{
-        id: string;
-        name: string;
-        country_code: string;
-        center_lat: number | null;
-        center_lng: number | null;
-        default_zoom: number | null;
-        description?: string | null;
-        cover_image_url?: string | null;
-        is_active: boolean | null;
-      }>
-    >(url.toString(), { signal: params?.signal });
+    return fetchJson<City[]>(url.toString(), { signal: params?.signal });
   },
 
   // Call after an explicit search action, rather than while the contributor types.
@@ -368,12 +354,19 @@ export const api = {
     return fetchJson(url.toString(), { signal: options.signal });
   },
 
-  async searchCities(
-    query: string,
-    limit = Math.min(30, pageLimits.cities.max_limit),
-    options?: { discover?: boolean; signal?: AbortSignal },
-  ) {
-    return this.getCities({ q: query, limit, ...options });
+  async suggestCities(query: string, signal: AbortSignal) {
+    const url = new URL(`${API_BASE_URL}/api/v1/cities/suggestions`);
+    url.searchParams.set("q", query);
+    return fetchJson<CitySuggestion[]>(url.toString(), { signal });
+  },
+
+  async selectCity(selection: CitySelection, signal: AbortSignal) {
+    return fetchJson<City>(`${API_BASE_URL}/api/v1/cities/select`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(selection),
+      signal,
+    });
   },
 
   async getDensity(
