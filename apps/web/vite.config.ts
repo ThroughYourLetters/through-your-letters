@@ -96,20 +96,6 @@ export default defineConfig(({ mode, command }) => {
           // API data stays network-only; React Query owns short-lived UI state.
           importScripts: ["/cache-policy.js"],
           globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/.*\.r2\.dev\/.*/i,
-              handler: "CacheFirst",
-              options: {
-                cacheName: "r2-images",
-                expiration: {
-                  maxEntries: limits.web.image_cache_entries,
-                  maxAgeSeconds: limits.web.image_cache_seconds,
-                },
-                cacheableResponse: { statuses: [0, 200] },
-              },
-            },
-          ],
         },
       }),
     ],

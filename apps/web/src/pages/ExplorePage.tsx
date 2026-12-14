@@ -7,7 +7,7 @@ import { Helmet } from "react-helmet-async";
 import { ZinePageData, Lettering } from "../types";
 import { api } from "../lib/api";
 import { useInfiniteGallery } from "../hooks/useLetteringGallery";
-import { useWebSocket } from "../hooks/useWebSocket";
+import { usePublicRefresh } from "../hooks/usePublicRefresh";
 import { useCityStore } from "../store/useCityStore";
 import { useToastStore } from "../store/useToastStore";
 import SearchBar from "../components/SearchBar";
@@ -77,7 +77,10 @@ const ExplorePage: React.FC = () => {
     title: string;
     letteringId?: string | number;
   } | null>(null);
-  const [liveLetterings, setLiveLetterings] = useState<ZinePageData[]>([]);
+  const [searchRevision, setSearchRevision] = useState(0);
+  usePublicRefresh(() => {
+    if (searchResults) setSearchRevision((previous) => previous + 1);
+  });
 
   const {
     data,
@@ -136,33 +139,10 @@ const ExplorePage: React.FC = () => {
     navigate(`/lettering/${pick.id}`);
   };
 
-  useWebSocket(
-    useCallback((payload: unknown) => {
-      const data = payload as { type?: string; id?: string };
-      if (data?.type !== "PROCESSED" || !data.id) return;
-
-      api
-        .getLettering(data.id)
-        .then((item) => {
-          const mapped = mapLetteringToZinePage(item);
-          setLiveLetterings((prev) => {
-            const filtered = prev.filter(
-              (p) => String(p.id) !== String(mapped.id),
-            );
-            return [mapped, ...filtered].slice(0, 20);
-          });
-        })
-        .catch(() => {});
-    }, []),
-  );
-
   const handleDelete = async (id: string | number) => {
     if (!window.confirm("Delete this upload permanently?")) return;
     try {
       await api.deleteOwnLettering(id);
-      setLiveLetterings((prev) =>
-        prev.filter((p) => String(p.id) !== String(id)),
-      );
       setSearchResults((prev) =>
         prev ? prev.filter((p) => String(p.id) !== String(id)) : prev,
       );
@@ -174,14 +154,12 @@ const ExplorePage: React.FC = () => {
   };
 
   const total = data?.pages[0]?.total ?? 0;
-  const liveIds = new Set(liveLetterings.map((p) => String(p.id)));
-  const gridItems = [
-    ...(searchResults ? [] : liveLetterings),
-    ...displayItems,
-  ].filter(
+  const gridItems = displayItems.filter(
     (page, index, arr) =>
       index === arr.findIndex((p) => String(p.id) === String(page.id)),
   );
+  const showLightbox =
+    lightbox && gridItems.some((page) => page.id === lightbox.letteringId);
   const heroItems = allLetterings.slice(0, 3);
   const latest = allLetterings[0];
 
@@ -191,7 +169,7 @@ const ExplorePage: React.FC = () => {
         <title>The Gallery | Through Your Letters</title>
       </Helmet>
 
-      {lightbox && (
+      {showLightbox && lightbox && (
         <ImageLightbox
           imageUrl={lightbox.imageUrl}
           title={lightbox.title}
@@ -327,6 +305,7 @@ const ExplorePage: React.FC = () => {
             <div className="flex items-center gap-3">
               <div className="min-w-0 flex-1">
                 <SearchBar
+                  revision={searchRevision}
                   onResults={handleSearchResults}
                   onClear={handleSearchClear}
                 />
@@ -404,7 +383,6 @@ const ExplorePage: React.FC = () => {
                 <GalleryCard
                   key={page.id}
                   page={page}
-                  isNew={liveIds.has(String(page.id))}
                   onOpen={() => navigate(`/lettering/${page.id}`)}
                   onExpand={() =>
                     setLightbox({
@@ -476,12 +454,11 @@ const ExplorePage: React.FC = () => {
 
 const GalleryCard: React.FC<{
   page: ZinePageData;
-  isNew: boolean;
   onOpen: () => void;
   onExpand: () => void;
   onContributorClick?: () => void;
   onDelete?: () => void;
-}> = ({ page, isNew, onOpen, onExpand, onContributorClick, onDelete }) => (
+}> = ({ page, onOpen, onExpand, onContributorClick, onDelete }) => (
   <article className="group">
     <div className="relative overflow-hidden rounded-2xl bg-line">
       <button
@@ -505,11 +482,6 @@ const GalleryCard: React.FC<{
           </span>
         </span>
       </button>
-      {isNew && (
-        <span className="absolute left-3 top-3 rounded-full bg-terracotta px-2 py-0.5 text-[11px] font-semibold text-white">
-          New
-        </span>
-      )}
       <div className="absolute right-2 top-2 flex gap-1.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
         <button
           onClick={onExpand}

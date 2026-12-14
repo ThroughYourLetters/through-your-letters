@@ -1,7 +1,7 @@
 use crate::presentation::http::state::AppState;
 use axum::{
     extract::{
-        State,
+        Query, State,
         ws::{Message, WebSocketUpgrade},
     },
     response::IntoResponse,
@@ -17,8 +17,18 @@ enum FeedEvent {
     Processed { id: Uuid },
 }
 
-pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
-    ws.on_upgrade(|socket| async move {
+#[derive(Deserialize)]
+pub struct FeedOptions {
+    mode: Option<String>,
+}
+
+pub async fn ws_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    Query(options): Query<FeedOptions>,
+) -> impl IntoResponse {
+    let refresh = options.mode.as_deref() == Some("refresh");
+    ws.on_upgrade(move |socket| async move {
         let (mut sender, mut receiver) = socket.split();
         let mut rx = state.ws_broadcaster.subscribe();
         loop {
@@ -39,6 +49,12 @@ pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> 
                     continue;
                 }
                 event = rx.recv() => match event {
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) if refresh => {
+                        // One hint covers the entire burst, including missed changes.
+                        rx = rx.resubscribe();
+                        if sender.send(Message::Text(r#"{"type":"REFRESH"}"#.into())).await.is_err() {break;}
+                        continue;
+                    }
                     Ok(msg) => msg,
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

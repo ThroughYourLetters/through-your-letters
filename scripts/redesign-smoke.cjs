@@ -11,7 +11,7 @@ const user = {id:'user-1',email:'tester@example.com',display_name:'Tester',role:
 async function setup(context) {
   let deleted = false;
   const requests = [];
-  await context.routeWebSocket('**/ws/feed', () => {});
+  await context.routeWebSocket('**/ws/feed*', () => {});
   await context.route('**/api/v1/**', async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname;
     requests.push({path, method:req.method(), query:url.search});

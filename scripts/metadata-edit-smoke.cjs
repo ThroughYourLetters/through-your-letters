@@ -22,7 +22,7 @@ const image =
       await context.addInitScript(() =>
         sessionStorage.setItem("ttl_user_token", "metadata-fixture"),
       );
-      await context.routeWebSocket("**/ws/feed", () => {});
+      await context.routeWebSocket("**/ws/feed*", () => {});
       await context.route("https://fonts.googleapis.com/**", (route) =>
         route.abort(),
       );

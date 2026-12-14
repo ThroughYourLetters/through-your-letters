@@ -99,7 +99,7 @@ const failed = (message, status = 503) => ({
       await context.route("https://fonts.googleapis.com/**", (route) =>
         route.abort(),
       );
-      await context.routeWebSocket("**/ws/feed", () => {});
+      await context.routeWebSocket("**/ws/feed*", () => {});
       const requests = [],
         held = [],
         policy = {};

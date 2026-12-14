@@ -554,9 +554,12 @@ async fn anonymous_websocket_feed_never_discloses_hidden_upload_ids(pool: PgPool
     let endpoint = format!("ws://{}/ws/feed", listener.local_addr().unwrap());
     let router = f.app.app.clone();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (mut hints, _) = tokio_tungstenite::connect_async(format!("{endpoint}?mode=refresh"))
+        .await
+        .unwrap();
     let (mut socket, _) = tokio_tungstenite::connect_async(endpoint).await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
-        while f.app.ws_broadcaster.receiver_count() == 0 {
+        while f.app.ws_broadcaster.receiver_count() < 2 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -572,6 +575,15 @@ async fn anonymous_websocket_feed_never_discloses_hidden_upload_ids(pool: PgPool
         .ws_broadcaster
         .send(json!({"type":"PROCESSED", "id":f.root, "private_extra":f.hidden[0]}).to_string())
         .unwrap();
+    let hint = tokio::time::timeout(Duration::from_secs(2), hints.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(hint.to_text().unwrap()).unwrap(),
+        json!({"type":"REFRESH"})
+    );
     let message = tokio::time::timeout(Duration::from_secs(2), socket.next())
         .await
         .unwrap()

@@ -81,7 +81,7 @@ const metadata = (n) => ({
     await context.route("https://fonts.googleapis.com/**", (route) =>
       route.abort(),
     );
-    await context.routeWebSocket("**/ws/feed", () => {});
+    await context.routeWebSocket("**/ws/feed*", () => {});
     let failUploads = true;
     let failNotifications = true;
     let failTimeline = true;

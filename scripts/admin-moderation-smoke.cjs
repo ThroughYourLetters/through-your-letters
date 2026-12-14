@@ -65,7 +65,7 @@ const comment = (id) => ({
     await context.route("https://fonts.googleapis.com/**", (route) =>
       route.abort(),
     );
-    await context.routeWebSocket("**/ws/feed", () => {});
+    await context.routeWebSocket("**/ws/feed*", () => {});
     let pending = Array.from({ length: 27 }, (_, i) =>
       photo(`pending-${i + 1}`),
     );

@@ -35,7 +35,7 @@ async function checkWorldCopies(browser) {
     reducedMotion: "reduce",
   });
   try {
-    await context.routeWebSocket("**/ws/feed", () => {});
+    await context.routeWebSocket("**/ws/feed*", () => {});
     await context.route("https://fonts.googleapis.com/**", (route) =>
       route.abort(),
     );
@@ -140,7 +140,7 @@ async function checkWorldCopies(browser) {
         reducedMotion: "reduce",
         hasTouch: width < 500,
       });
-      await context.routeWebSocket("**/ws/feed", () => {});
+      await context.routeWebSocket("**/ws/feed*", () => {});
       await context.route("https://fonts.googleapis.com/**", (route) =>
         route.abort(),
       );

@@ -50,7 +50,7 @@ const item = {
     await context.route("https://fonts.googleapis.com/**", (route) =>
       route.abort(),
     );
-    await context.routeWebSocket("**/ws/feed", () => {});
+    await context.routeWebSocket("**/ws/feed*", () => {});
     const uploads = [];
     const edits = [];
     await context.route("**/api/v1/**", async (route) => {

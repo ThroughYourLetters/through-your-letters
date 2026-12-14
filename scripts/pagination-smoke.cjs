@@ -72,7 +72,12 @@ const revisit = (n) => ({
     await context.route("https://fonts.googleapis.com/**", (route) =>
       route.abort(),
     );
-    await context.routeWebSocket("**/ws/feed", () => {});
+    let feed;
+    let withdrawn = 0;
+    let detailRequests = 0;
+    await context.routeWebSocket("**/ws/feed*", (socket) => {
+      feed = socket;
+    });
     let legacyGallery = false;
     let failComments = true;
     let failOlderComments = true;
@@ -101,6 +106,15 @@ const revisit = (n) => ({
         });
       if (url.pathname === "/api/v1/letterings") {
         galleryRequests.push(Object.fromEntries(url.searchParams));
+        if (withdrawn)
+          return route.fulfill({
+            json: {
+              letterings: [lettering(withdrawn)],
+              total: 1,
+              limit: 30,
+              next_cursor: null,
+            },
+          });
         const continued =
           after !== null || Number(url.searchParams.get("offset")) > 0;
         const body = {
@@ -115,8 +129,10 @@ const revisit = (n) => ({
           body.next_cursor = continued ? null : "gallery + next";
         return route.fulfill({ json: body });
       }
-      if (url.pathname === `/api/v1/letterings/${id(1)}`)
+      if (url.pathname === `/api/v1/letterings/${id(1)}`) {
+        detailRequests++;
         return route.fulfill({ json: lettering(1) });
+      }
       if (url.pathname.endsWith("/comments")) {
         commentsRequests.push(after);
         if (!after && failComments) {
@@ -227,6 +243,34 @@ const revisit = (n) => ({
       );
       await page.getByText("You've reached the end of the archive").waitFor();
     }
+
+    assert.equal(new URL(feed.url()).searchParams.get("mode"), "refresh");
+    const before = galleryRequests.length;
+    withdrawn = 33;
+    for (let i = 0; i < 30; i++) feed.send(JSON.stringify({ type: "REFRESH" }));
+    feed.send(JSON.stringify({ type: "PROCESSED", id: id(1) }));
+    await page
+      .getByRole("button", { name: "Open Sign 33", exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Open Sign 1", exact: true })
+        .count(),
+      0,
+    );
+    assert.equal(detailRequests, 0);
+    assert.equal(galleryRequests.length, before + 1);
+    withdrawn = 34;
+    await feed.close();
+    await page
+      .getByRole("button", { name: "Open Sign 34", exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Open Sign 33", exact: true })
+        .count(),
+      0,
+    );
 
     await page.goto(`${origin}/lettering/${id(1)}`);
     await page

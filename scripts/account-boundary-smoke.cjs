@@ -42,7 +42,7 @@ const upload = (id) => ({
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
     await context.route("https://fonts.googleapis.com/**", (r) => r.abort());
-    await context.routeWebSocket("**/ws/feed", () => {});
+    await context.routeWebSocket("**/ws/feed*", () => {});
     const held = [];
     const likeCredentials = [];
     let releaseLogin;

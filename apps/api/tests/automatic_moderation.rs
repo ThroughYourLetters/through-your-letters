@@ -228,6 +228,7 @@ async fn late_processing_and_retries_preserve_manual_rejections(pool: PgPool) {
         .await
         .unwrap();
     fixture.reject(id).await;
+    assert_eq!(events.try_recv().unwrap(), r#"{"type":"REFRESH"}"#);
     let decision = snapshot(&pool, id).await;
     fixture.control.release.notify_one();
     tokio::time::timeout(Duration::from_secs(5), work)
@@ -317,6 +318,7 @@ async fn processing_approves_once_and_preserves_later_review_or_failure(pool: Pg
         2
     );
     fixture.reject(id).await;
+    assert_eq!(events.try_recv().unwrap(), r#"{"type":"REFRESH"}"#);
     let decision = snapshot(&pool, id).await;
     fixture
         .processor

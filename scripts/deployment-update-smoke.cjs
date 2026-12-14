@@ -88,7 +88,7 @@ const { chromium } = require("playwright");
     const origin = `http://127.0.0.1:${server.address().port}`;
     browser = await chromium.launch({ headless: true, channel: "chromium" });
     const setup = async (context) => {
-      await context.routeWebSocket("**/ws/feed", () => {});
+      await context.routeWebSocket("**/ws/feed*", () => {});
       await context.route("https://fonts.googleapis.com/**", (route) =>
         route.abort(),
       );

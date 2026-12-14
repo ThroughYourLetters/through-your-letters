@@ -6,11 +6,16 @@ import { api } from "../lib/api";
 import { useLocaleStore } from "../store/useLocaleStore";
 
 interface SearchBarProps {
+  revision?: number;
   onResults: (results: Lettering[]) => void;
   onClear: () => void;
 }
 
-const SearchBar: React.FC<SearchBarProps> = ({ onResults, onClear }) => {
+const SearchBar: React.FC<SearchBarProps> = ({
+  onResults,
+  onClear,
+  revision,
+}) => {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [resultCount, setResultCount] = useState<number | null>(null);
@@ -39,7 +44,11 @@ const SearchBar: React.FC<SearchBarProps> = ({ onResults, onClear }) => {
         setResultCount(results.length);
         onResults(results);
       } catch {
-        if (!controller.signal.aborted) setError(true);
+        if (!controller.signal.aborted) {
+          setError(true);
+          onClear();
+          setResultCount(null);
+        }
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -49,7 +58,7 @@ const SearchBar: React.FC<SearchBarProps> = ({ onResults, onClear }) => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, locale, onClear, onResults]);
+  }, [query, locale, onClear, onResults, revision]);
 
   const handleClear = () => {
     setQuery("");
