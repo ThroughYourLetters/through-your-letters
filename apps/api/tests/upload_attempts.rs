@@ -8,7 +8,7 @@ use api::{
     domain::lettering::{
         entity::{Lettering, ThumbnailUrls},
         errors::DomainError,
-        repository::{LetteringRepository, NewUpload, UploadAttempt},
+        repository::{LetteringRepository, NewUpload, Publication, UploadAttempt},
     },
     infrastructure::{
         repositories::sqlx_lettering_repository::SqlxLetteringRepository,
@@ -336,7 +336,7 @@ async fn create(
         .create(NewUpload {
             lettering: photo,
             owner_id: None,
-            analysis_attempts: None,
+            publication: Publication::PendingReview,
             request: None,
             storage_attempt: Some(attempt),
         })

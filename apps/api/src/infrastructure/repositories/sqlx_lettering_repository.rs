@@ -1,7 +1,7 @@
 use crate::domain::lettering::{
     entity::*,
     errors::DomainError,
-    repository::{LetteringRepository, NewUpload},
+    repository::{LetteringRepository, NewUpload, Publication},
 };
 use crate::infrastructure::queue::postgres_jobs::PostgresJobs;
 use crate::infrastructure::storage::upload_attempts::PostgresUploadAttempts;
@@ -235,7 +235,7 @@ impl LetteringRepository for SqlxLetteringRepository {
         let NewUpload {
             lettering: l,
             owner_id,
-            analysis_attempts,
+            publication,
             request,
             storage_attempt,
         } = upload;
@@ -276,15 +276,21 @@ impl LetteringRepository for SqlxLetteringRepository {
             DomainError::InfrastructureError(anyhow::anyhow!(e))
         })?;
 
-        if let Some(attempts) = analysis_attempts {
+        let mut saved = l.clone();
+        if let Publication::AfterAnalysis(attempts) = publication {
             PostgresJobs::enqueue_in(&mut tx, l.id, attempts.get())
+                .await
+                .map_err(DomainError::infrastructure)?;
+        }
+        if matches!(publication, Publication::Immediate) {
+            saved.status = crate::moderation::approve_new_upload(&mut tx, l.id)
                 .await
                 .map_err(DomainError::infrastructure)?;
         }
         if let Some(request) = request {
             sqlx::query("INSERT INTO upload_requests(id,owner_id,request_key,payload_hash,lettering_id,analysis_requested) VALUES($1,$2,$3,$4,$5,$6)")
                 .bind(Uuid::now_v7()).bind(owner_id).bind(request.key).bind(request.payload_hash)
-                .bind(l.id).bind(analysis_attempts.is_some()).execute(&mut *tx).await
+                .bind(l.id).bind(matches!(publication, Publication::AfterAnalysis(_))).execute(&mut *tx).await
                 .map_err(DomainError::infrastructure)?;
         }
         if let Some(attempt) = storage_attempt
@@ -298,7 +304,7 @@ impl LetteringRepository for SqlxLetteringRepository {
         }
         tx.commit().await.map_err(DomainError::infrastructure)?;
         info!(lettering_id = %l.id, "Lettering created");
-        Ok(l.clone())
+        Ok(saved)
     }
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Lettering>, DomainError> {

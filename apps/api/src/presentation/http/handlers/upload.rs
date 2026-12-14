@@ -2,7 +2,7 @@ use crate::{
     domain::lettering::{
         entity::{Lettering, LetteringStatus},
         location::ChosenLocation,
-        repository::{LetteringRepository, NewUpload, UploadRequest},
+        repository::{LetteringRepository, NewUpload, Publication, UploadRequest},
         value_objects::PinCode,
     },
     presentation::http::{
@@ -45,29 +45,6 @@ pub struct UploadResponse {
     pub message: Option<String>,
 }
 
-async fn approve_without_ml(state: &AppState, lettering_id: Uuid) -> Result<String, AppError> {
-    let approved = sqlx::query_scalar::<_, String>(
-        "UPDATE letterings SET status = 'APPROVED', updated_at = NOW() WHERE id = $1 AND status = 'PENDING' AND moderated_at IS NULL RETURNING status",
-    )
-    .bind(lettering_id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(AppError::internal)?;
-
-    if let Some(status) = approved {
-        // No connected WebSocket clients is normal; approval is already durable.
-        let _ = state
-            .ws_broadcaster
-            .send(serde_json::json!({ "type": "PROCESSED", "id": lettering_id }).to_string());
-        return Ok(status.to_ascii_lowercase());
-    }
-    let status: String = sqlx::query_scalar("SELECT status FROM letterings WHERE id=$1")
-        .bind(lettering_id)
-        .fetch_one(&state.db)
-        .await?;
-    Ok(status.to_ascii_lowercase())
-}
-
 async fn read_field(
     field: &mut axum::extract::multipart::Field<'_>,
     max_bytes: usize,
@@ -96,39 +73,26 @@ fn multipart_error(error: axum::extract::multipart::MultipartError) -> AppError 
     }
 }
 
-async fn upload_response(
-    state: &AppState,
-    lettering: &Lettering,
-    analysis_requested: bool,
-) -> Result<Json<UploadResponse>, AppError> {
-    let status = if !analysis_requested {
-        match approve_without_ml(state, lettering.id).await?.as_str() {
-            "pending" => UploadStatus::Pending,
-            "approved" => UploadStatus::Approved,
-            "rejected" => UploadStatus::Rejected,
-            "reported" => UploadStatus::Reported,
-            _ => return Err(AppError::Internal(anyhow::anyhow!("Unknown upload status"))),
-        }
-    } else {
-        match lettering.status {
-            LetteringStatus::Pending => UploadStatus::Processing,
-            LetteringStatus::Approved => UploadStatus::Approved,
-            LetteringStatus::Rejected => UploadStatus::Rejected,
-            LetteringStatus::Reported => UploadStatus::Reported,
-        }
+fn upload_response(lettering: &Lettering, analysis_requested: bool) -> Json<UploadResponse> {
+    let status = match lettering.status {
+        LetteringStatus::Pending if analysis_requested => UploadStatus::Processing,
+        LetteringStatus::Pending => UploadStatus::Pending,
+        LetteringStatus::Approved => UploadStatus::Approved,
+        LetteringStatus::Rejected => UploadStatus::Rejected,
+        LetteringStatus::Reported => UploadStatus::Reported,
     };
     let warning = lettering
         .location_error
         .as_ref()
         .map(|_| "Location could not be resolved. The upload will not appear on the map.".into());
-    Ok(Json(UploadResponse {
+    Json(UploadResponse {
         id: lettering.id,
         location_source: lettering.location_source,
         location_warning: warning,
         status,
         message: (!analysis_requested)
             .then(|| "Uploaded successfully (ML processing disabled)".into()),
-    }))
+    })
 }
 
 async fn replay_upload(
@@ -151,9 +115,10 @@ async fn replay_upload(
     let lettering = state.lettering_repo.find_by_id(id).await?.ok_or_else(|| {
         AppError::Conflict("This upload was deleted; use a new request key for a new upload".into())
     })?;
-    upload_response(state, &lettering, receipt.analysis_requested)
-        .await
-        .map(Some)
+    Ok(Some(upload_response(
+        &lettering,
+        receipt.analysis_requested,
+    )))
 }
 
 pub async fn upload_lettering(
@@ -399,21 +364,21 @@ pub async fn upload_lettering(
         ..Default::default()
     };
 
-    let analysis_attempts = if state.config.enable_ml_processing {
-        Some(
+    let publication = if state.config.enable_ml_processing {
+        Publication::AfterAnalysis(
             NonZeroU32::new(state.config.limits.queue.job_max_attempts).ok_or_else(|| {
                 AppError::Internal(anyhow::anyhow!("Invalid analysis retry budget"))
             })?,
         )
     } else {
-        None
+        Publication::Immediate
     };
     let saved = state
         .lettering_repo
         .create(NewUpload {
             lettering: &lettering,
             owner_id,
-            analysis_attempts,
+            publication,
             request: request_key.map(|key| UploadRequest {
                 key,
                 payload_hash: &payload_hash,
@@ -421,14 +386,20 @@ pub async fn upload_lettering(
             storage_attempt: Some(storage_attempt),
         })
         .await;
-    if let Err(error) = saved {
-        // A conflicting write or lost COMMIT response can still mean the request succeeded.
-        if let Some(key) = request_key
-            && let Some(response) = replay_upload(&state, owner_id, key, &payload_hash).await?
-        {
-            return Ok(response);
+    let saved = match saved {
+        Ok(saved) => saved,
+        Err(error) => {
+            // A lost COMMIT response can still mean the request succeeded.
+            if let Some(key) = request_key
+                && let Some(response) = replay_upload(&state, owner_id, key, &payload_hash).await?
+            {
+                return Ok(response);
+            }
+            return Err(error.into());
         }
-        return Err(error.into());
+    };
+    if matches!(saved.status, LetteringStatus::Approved) {
+        crate::moderation::notify_published(&state.ws_broadcaster, saved.id);
     }
-    upload_response(&state, &lettering, analysis_attempts.is_some()).await
+    Ok(upload_response(&saved, state.config.enable_ml_processing))
 }
