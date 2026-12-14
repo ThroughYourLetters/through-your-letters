@@ -26,7 +26,9 @@ pub struct CollectionItemsQuery {
 }
 
 use crate::presentation::http::{
-    errors::AppError, middleware::user::decode_required_user_claims, state::AppState,
+    errors::AppError,
+    middleware::user::{Account, Viewer},
+    state::AppState,
 };
 
 // --- Leaderboard ---
@@ -110,11 +112,10 @@ pub async fn list_collections(
 
 pub async fn list_my_collections(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    account: Account,
     Query(params): Query<ListCollectionsQuery>,
 ) -> Result<Json<CollectionListResponse>, AppError> {
-    let claims = decode_required_user_claims(&headers, &state.config.jwt_secret)?;
-    let owner = Uuid::parse_str(&claims.sub).map_err(|_| AppError::Unauthorized)?;
+    let owner = account.id;
     load_collections(&state, params, Some(owner)).await
 }
 
@@ -191,11 +192,10 @@ pub struct CreateCollectionResponse {
 
 pub async fn create_collection(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    account: Account,
     LimitedJson(body): LimitedJson<CreateCollectionRequest>,
 ) -> Result<(StatusCode, Json<CreateCollectionResponse>), AppError> {
     // Require authentication — creator_tag is derived from the authenticated user
-    let claims = decode_required_user_claims(&headers, &state.config.jwt_secret)?;
 
     let name = body.name.trim().to_string();
     if name.is_empty() {
@@ -205,20 +205,16 @@ pub async fn create_collection(
     // Derive creator_tag from the authenticated user's display_name or id
     let creator_tag: Option<String> =
         sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
-            .bind(
-                uuid::Uuid::parse_str(&claims.sub)
-                    .map_err(|_| AppError::Forbidden("Invalid token".into()))?,
-            )
+            .bind(account.id)
             .fetch_optional(&state.db)
             .await
             .map_err(AppError::internal)?
             .flatten();
 
-    let creator_tag = creator_tag.unwrap_or_else(|| claims.sub.clone());
+    let creator_tag = creator_tag.unwrap_or_else(|| account.id.to_string());
 
     let id = Uuid::now_v7();
-    let user_id = uuid::Uuid::parse_str(&claims.sub)
-        .map_err(|_| AppError::Forbidden("Invalid token".into()))?;
+    let user_id = account.id;
     sqlx::query(
         "INSERT INTO collections (id, name, description, creator_tag, owner_user_id) VALUES ($1, $2, $3, $4, $5)",
     )
@@ -244,7 +240,7 @@ pub async fn get_collection(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Query(params): Query<CollectionItemsQuery>,
-    headers: HeaderMap,
+    Viewer(requester): Viewer,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let page = crate::presentation::http::pagination::Page::from_limits(
         params.limit,
@@ -256,11 +252,6 @@ pub async fn get_collection(
     let safe_limit = page.limit();
     let safe_offset = page.offset();
 
-    let requester = crate::presentation::http::middleware::user::decode_optional_user_claims(
-        &headers,
-        &state.config.jwt_secret,
-    )
-    .and_then(|c| Uuid::parse_str(&c.sub).ok());
     let collection: CollectionRow = sqlx::query_as(
         "SELECT id, name, description, creator_tag, is_public, created_at FROM collections WHERE id = $1 AND (is_public OR owner_user_id = $2)",
     )
@@ -316,11 +307,9 @@ pub async fn get_collection(
 pub async fn add_to_collection(
     State(state): State<AppState>,
     Path((collection_id, lettering_id)): Path<(Uuid, Uuid)>,
-    headers: HeaderMap,
+    account: Account,
 ) -> Result<StatusCode, AppError> {
-    let claims = decode_required_user_claims(&headers, &state.config.jwt_secret)?;
-    let user_id = uuid::Uuid::parse_str(&claims.sub)
-        .map_err(|_| AppError::Forbidden("Invalid token".into()))?;
+    let user_id = account.id;
 
     // Verify caller owns this collection
     let owner: Option<Option<uuid::Uuid>> =
@@ -365,11 +354,9 @@ pub async fn add_to_collection(
 pub async fn remove_from_collection(
     State(state): State<AppState>,
     Path((collection_id, lettering_id)): Path<(Uuid, Uuid)>,
-    headers: HeaderMap,
+    account: Account,
 ) -> Result<StatusCode, AppError> {
-    let claims = decode_required_user_claims(&headers, &state.config.jwt_secret)?;
-    let user_id = uuid::Uuid::parse_str(&claims.sub)
-        .map_err(|_| AppError::Forbidden("Invalid token".into()))?;
+    let user_id = account.id;
 
     // Verify caller owns this collection
     let owner: Option<Option<uuid::Uuid>> =

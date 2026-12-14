@@ -143,13 +143,26 @@ impl SqlxLetteringRepository {
         &self,
         id: Uuid,
         requester: Option<Uuid>,
-    ) -> Result<Option<Lettering>, DomainError> {
-        let row = sqlx::query_as!(LetteringRow,
-            r#"SELECT id, city_id, contributor_tag, image_url, thumbnail_small, thumbnail_medium, thumbnail_large, pin_code, status, created_at, updated_at, likes_count, comments_count, detected_text, description, image_hash, report_count, report_reasons, cultural_context, ml_style, ml_script, ml_confidence, ml_color_palette, location_source as "location_source: LocationSource", location_error, location_name, location_accuracy_m, ST_AsText(location) as "location_wkt?", uploaded_by_ip as "uploaded_by_ip: _" FROM letterings WHERE id = $1 AND id IN (SELECT id FROM readable_letterings($2))"#,
-            id, requester
-        ).fetch_optional(&self.pool).await
-            .map_err(DomainError::infrastructure)?;
-        row.map(Lettering::try_from).transpose()
+    ) -> Result<Option<(Lettering, bool)>, DomainError> {
+        #[derive(FromRow)]
+        struct Detail {
+            #[sqlx(flatten)]
+            lettering: LetteringRow,
+            is_owner: bool,
+        }
+        let detail = sqlx::query_as::<_, Detail>(
+            "SELECT l.*, ST_AsText(l.location) AS location_wkt,
+                    COALESCE(l.user_id = $2, false) AS is_owner
+             FROM readable_letterings($2) l WHERE l.id = $1",
+        )
+        .bind(id)
+        .bind(requester)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(DomainError::infrastructure)?;
+        detail
+            .map(|row| Ok((Lettering::try_from(row.lettering)?, row.is_owner)))
+            .transpose()
     }
 
     fn ts_config_for_locale(locale: Option<&str>) -> &'static str {

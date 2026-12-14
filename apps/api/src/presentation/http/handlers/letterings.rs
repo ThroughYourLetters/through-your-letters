@@ -2,7 +2,7 @@ use crate::presentation::http::bounded_json::LimitedJson;
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Redirect},
 };
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use crate::{
         errors::AppError,
         middleware::{
             rate_limit::enforce,
-            user::{decode_optional_user_claims, decode_required_user_claims},
+            user::{Account, Viewer},
         },
         state::AppState,
     },
@@ -24,27 +24,14 @@ use crate::{
 pub async fn get_lettering(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    headers: HeaderMap,
+    Viewer(requester_user_id): Viewer,
 ) -> Result<Json<LetteringDetailResponse>, AppError> {
-    let requester_user_id = decode_optional_user_claims(&headers, &state.config.jwt_secret)
-        .and_then(|claims| Uuid::parse_str(&claims.sub).ok());
-    let lettering = state
+    let (lettering, is_owner) = state
         .lettering_repo
         .find_readable_by_id(id, requester_user_id)
         .await
         .map_err(AppError::internal)?
         .ok_or_else(|| AppError::NotFound("Lettering not found".to_string()))?;
-
-    let owner_user_id: Option<Uuid> =
-        sqlx::query_scalar::<_, Option<Uuid>>("SELECT user_id FROM letterings WHERE id = $1")
-            .bind(id)
-            .fetch_one(&state.db)
-            .await
-            .map_err(AppError::internal)?;
-
-    let is_owner = owner_user_id
-        .and_then(|owner| requester_user_id.map(|requester| requester == owner))
-        .unwrap_or(false);
 
     Ok(Json(LetteringDetailResponse {
         lettering: lettering.into(),
@@ -93,10 +80,8 @@ pub async fn get_contributor_letterings(
 pub async fn get_similar(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    headers: HeaderMap,
+    Viewer(requester): Viewer,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let requester = decode_optional_user_claims(&headers, &state.config.jwt_secret)
-        .and_then(|claims| Uuid::parse_str(&claims.sub).ok());
     // Fetch the source lettering's metadata
     let source: Option<(Option<String>, Option<String>, String)> = sqlx::query_as(
         "SELECT ml_style, ml_script, pin_code FROM readable_letterings($2) WHERE id = $1",
@@ -162,11 +147,9 @@ pub async fn get_similar(
 pub async fn download_lettering(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    headers: HeaderMap,
+    Viewer(requester): Viewer,
 ) -> Result<Redirect, AppError> {
-    let requester = decode_optional_user_claims(&headers, &state.config.jwt_secret)
-        .and_then(|claims| Uuid::parse_str(&claims.sub).ok());
-    let lettering = state
+    let (lettering, _) = state
         .lettering_repo
         .find_readable_by_id(id, requester)
         .await
@@ -190,7 +173,7 @@ pub struct LinkRevisitRequest {
 pub async fn delete_lettering(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    headers: HeaderMap,
+    Viewer(requester_user_id): Viewer,
 ) -> Result<impl IntoResponse, AppError> {
     let row: Option<Option<Uuid>> =
         sqlx::query_scalar("SELECT user_id FROM letterings WHERE id = $1")
@@ -208,8 +191,6 @@ pub async fn delete_lettering(
         )
     })?;
 
-    let requester_user_id = decode_optional_user_claims(&headers, &state.config.jwt_secret)
-        .and_then(|claims| Uuid::parse_str(&claims.sub).ok());
     if requester_user_id != Some(owner_id) {
         return Err(AppError::Forbidden(
             "You can only delete your own uploads".to_string(),
@@ -238,11 +219,10 @@ pub async fn delete_lettering(
 pub async fn report_lettering(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    headers: HeaderMap,
+    account: Account,
     LimitedJson(body): LimitedJson<ReportRequest>,
 ) -> Result<StatusCode, AppError> {
     // Require authentication to prevent anonymous report-flooding
-    let claims = decode_required_user_claims(&headers, &state.config.jwt_secret)?;
 
     let reason = body.reason.trim().to_string();
     if reason.is_empty() {
@@ -258,7 +238,7 @@ pub async fn report_lettering(
 
     enforce(
         &state,
-        &format!("report:{id}:{}", claims.sub),
+        &format!("report:{id}:{}", account.id),
         &state.config.limits.security.report,
     )
     .await?;
@@ -282,19 +262,17 @@ pub async fn report_lettering(
         return Err(AppError::NotFound("Lettering not found".to_string()));
     }
 
-    tracing::info!(lettering_id = %id, user = %claims.sub, "Lettering reported");
+    tracing::info!(lettering_id = %id, user = %account.id, "Lettering reported");
     Ok(StatusCode::CREATED)
 }
 
 pub async fn link_revisit(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    headers: HeaderMap,
+    account: Account,
     LimitedJson(body): LimitedJson<LinkRevisitRequest>,
 ) -> Result<StatusCode, AppError> {
-    let claims = decode_required_user_claims(&headers, &state.config.jwt_secret)?;
-    let user_id = Uuid::parse_str(&claims.sub)
-        .map_err(|_| AppError::Forbidden("Invalid token subject".to_string()))?;
+    let user_id = account.id;
 
     // Caller must own at least the original lettering
     let owner: Option<Uuid> = sqlx::query_scalar("SELECT user_id FROM letterings WHERE id = $1")
@@ -380,7 +358,7 @@ pub async fn get_revisits(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Query(query): Query<crate::presentation::http::pagination::CursorQuery>,
-    headers: HeaderMap,
+    Viewer(requester): Viewer,
 ) -> Result<Json<RevisitsResponse>, AppError> {
     use crate::presentation::http::pagination::{Page, TimePosition, continuation, decode_cursor};
     let page = Page::from_limits(
@@ -389,8 +367,6 @@ pub async fn get_revisits(
         &state.config.limits.pages.activity,
         &state.config.limits.pagination,
     )?;
-    let requester = decode_optional_user_claims(&headers, &state.config.jwt_secret)
-        .and_then(|claims| Uuid::parse_str(&claims.sub).ok());
     let scope = format!(
         "revisits:{id}:{}",
         requester.map(|id| id.to_string()).unwrap_or_default()

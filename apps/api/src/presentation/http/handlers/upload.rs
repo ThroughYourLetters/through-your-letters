@@ -7,7 +7,7 @@ use crate::{
     },
     presentation::http::{
         errors::AppError,
-        middleware::{client_ip::ClientIp, user::decode_optional_user_claims},
+        middleware::{client_ip::ClientIp, user::Viewer},
         state::AppState,
     },
 };
@@ -124,6 +124,7 @@ async fn replay_upload(
 pub async fn upload_lettering(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Viewer(owner_id): Viewer,
     Extension(ClientIp(ip)): Extension<ClientIp>,
     mut multipart: Multipart,
 ) -> Result<Json<UploadResponse>, AppError> {
@@ -145,10 +146,6 @@ pub async fn upload_lettering(
                 })
         })
         .transpose()?;
-    let owner_id = decode_optional_user_claims(&headers, &state.config.jwt_secret)
-        .map(|claims| Uuid::parse_str(&claims.sub))
-        .transpose()
-        .map_err(|_| AppError::Unauthorized)?;
     let mut image_data = None;
     let mut contributor = String::new();
     let mut pin = String::new();

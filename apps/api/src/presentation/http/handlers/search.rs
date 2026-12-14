@@ -5,7 +5,6 @@ use axum::{
 use serde::Deserialize;
 
 use crate::{
-    infrastructure::repositories::sqlx_lettering_repository::SqlxLetteringRepository,
     presentation::http::contracts::PublicLettering,
     presentation::http::{errors::AppError, state::AppState},
 };
@@ -35,8 +34,8 @@ pub async fn search_letterings(
         return Ok(Json(vec![]));
     }
 
-    let repository = SqlxLetteringRepository::new(state.db.clone());
-    let results = repository
+    let results = state
+        .lettering_repo
         .search_with_locale(q, params.lang.as_deref(), page.limit(), page.offset())
         .await
         .map_err(AppError::internal)?;
