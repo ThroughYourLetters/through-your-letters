@@ -509,3 +509,35 @@ async fn deleting_an_account_during_an_upload_edit_completes_without_deadlock(po
     )
     .await;
 }
+
+#[sqlx::test]
+async fn concurrent_recovery_requests_leave_only_one_active_token(pool: sqlx::PgPool) {
+    let app = spawn_app(&pool).await;
+    let (_, id) = account(&app).await;
+    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id=$1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let forgot = || {
+        request(
+            "POST",
+            "/api/v1/auth/forgot-password",
+            None,
+            json!({"email":email}),
+        )
+    };
+    let (a, b) = tokio::join!(send(&app.app, forgot()), send(&app.app, forgot()));
+    let first: Value = read_json(expect_status(a, StatusCode::OK).await).await;
+    let second: Value = read_json(expect_status(b, StatusCode::OK).await).await;
+    assert_eq!(first, second);
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE used_at IS NULL)
+        FROM password_reset_tokens WHERE user_id=$1",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (2, 1));
+}

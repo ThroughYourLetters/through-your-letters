@@ -1,7 +1,6 @@
 use axum::{
     Json,
     extract::{Extension, Path, State},
-    http::HeaderMap,
 };
 use chrono::{DateTime, Utc};
 use jsonwebtoken::{EncodingKey, Header, encode};
@@ -17,7 +16,7 @@ use crate::presentation::http::{
     middleware::{
         client_ip::ClientIp,
         rate_limit::enforce,
-        user::{UserClaims, decode_required_user_claims},
+        user::{Account, UserClaims},
     },
     state::AppState,
 };
@@ -209,11 +208,9 @@ pub async fn login_user(
 
 pub async fn me(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    account: Account,
 ) -> Result<Json<AuthUser>, AppError> {
-    let claims = decode_required_user_claims(&headers, &state.config.jwt_secret)?;
-    let user_id = Uuid::parse_str(&claims.sub)
-        .map_err(|_| AppError::Forbidden("Invalid token subject".to_string()))?;
+    let user_id = account.id;
 
     let user = sqlx::query_as::<_, AuthUser>(
         "SELECT id, email, display_name, role, created_at FROM users WHERE id = $1 AND deleted_at IS NULL",
@@ -255,20 +252,21 @@ pub async fn forgot_password(
     .await?;
 
     let email = body.email.trim().to_lowercase();
-    // Look up user — don't reveal whether the email exists
-    let user_id: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL")
-            .bind(&email)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(AppError::internal)?
-            .flatten();
+    let mut tx = state.db.begin().await?;
+    let user_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(&email)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(AppError::internal)?
+    .flatten();
 
-    if let Some(user_id) = user_id {
+    let delivery = if let Some(user_id) = user_id {
         // Invalidate any existing unused tokens for this user
         sqlx::query("UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL")
             .bind(user_id)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await
             .map_err(AppError::internal)?;
 
@@ -285,10 +283,17 @@ pub async fn forgot_password(
         .bind(user_id)
         .bind(&token_hash)
         .bind(expires_at)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
         .map_err(AppError::internal)?;
 
+        Some((user_id, raw_token))
+    } else {
+        None
+    };
+    tx.commit().await?;
+
+    if let Some((user_id, raw_token)) = delivery {
         // Delivery failures must never expose credentials.
         if let Err(e) = state
             .email_service

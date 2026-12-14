@@ -4,7 +4,6 @@ use crate::presentation::http::pagination::{Page, TimePosition, continuation, de
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::HeaderMap,
     http::StatusCode,
 };
 use chrono::{DateTime, Utc};
@@ -16,8 +15,7 @@ use uuid::Uuid;
 use crate::{
     domain::lettering::value_objects::PinCode,
     presentation::http::{
-        bounded_json::BoundedJson, errors::AppError, middleware::user::decode_required_user_claims,
-        state::AppState,
+        bounded_json::BoundedJson, errors::AppError, middleware::user::Account, state::AppState,
     },
 };
 
@@ -168,12 +166,6 @@ pub struct NotificationsResponse {
     pub next_cursor: Option<String>,
 }
 
-fn parse_user_id(headers: &HeaderMap, state: &AppState) -> Result<Uuid, AppError> {
-    let claims = decode_required_user_claims(headers, &state.config.jwt_secret)?;
-    Uuid::parse_str(&claims.sub)
-        .map_err(|_| AppError::Forbidden("Invalid token subject".to_string()))
-}
-
 fn normalize_optional_description(value: Option<String>) -> Result<Option<String>, AppError> {
     match value {
         None => Ok(None),
@@ -218,10 +210,10 @@ fn normalize_optional_contributor_tag(value: Option<String>) -> Result<Option<St
 
 pub async fn list_my_letterings(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    account: Account,
     Query(params): Query<MyUploadsQuery>,
 ) -> Result<Json<MyUploadsResponse>, AppError> {
-    let user_id = parse_user_id(&headers, &state)?;
+    let user_id = account.id;
     let page = Page::from_limits(
         params.limit,
         params.offset,
@@ -291,12 +283,11 @@ pub async fn list_my_letterings(
 
 pub async fn update_my_lettering(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    account: Account,
     Path(id): Path<Uuid>,
     LimitedJson(body): LimitedJson<UpdateMyUploadRequest>,
 ) -> Result<Json<MyUploadItem>, AppError> {
-    let claims = decode_required_user_claims(&headers, &state.config.jwt_secret)?;
-    let user_id = Uuid::parse_str(&claims.sub).map_err(|_| AppError::Unauthorized)?;
+    let user_id = account.id;
 
     if body.description.is_none()
         && body.contributor_tag.is_none()
@@ -325,7 +316,7 @@ pub async fn update_my_lettering(
         "SELECT id FROM users WHERE id=$1 AND deleted_at IS NULL AND session_version=$2 FOR NO KEY UPDATE",
     )
     .bind(user_id)
-    .bind(claims.session_version)
+    .bind(account.session_version)
     .fetch_optional(&mut *tx)
     .await?;
     active_user.ok_or(AppError::Unauthorized)?;
@@ -486,11 +477,11 @@ pub async fn update_my_lettering(
 
 pub async fn get_my_lettering_timeline(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    account: Account,
     Path(id): Path<Uuid>,
     Query(query): Query<TimelineQuery>,
 ) -> Result<Json<MyUploadTimelineResponse>, AppError> {
-    let user_id = parse_user_id(&headers, &state)?;
+    let user_id = account.id;
     let owned: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM letterings WHERE id=$1 AND user_id=$2)")
             .bind(id)
@@ -587,10 +578,10 @@ pub async fn get_my_lettering_timeline(
 
 pub async fn list_notifications(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    account: Account,
     Query(params): Query<NotificationsQuery>,
 ) -> Result<Json<NotificationsResponse>, AppError> {
-    let user_id = parse_user_id(&headers, &state)?;
+    let user_id = account.id;
     let page = Page::from_limits(
         params.limit,
         params.offset,
@@ -648,10 +639,10 @@ pub async fn list_notifications(
 
 pub async fn mark_notification_read(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    account: Account,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
-    let user_id = parse_user_id(&headers, &state)?;
+    let user_id = account.id;
 
     let result =
         sqlx::query("UPDATE notifications SET is_read = true WHERE id = $1 AND user_id = $2")
@@ -679,10 +670,10 @@ pub struct DeleteAccountRequest {
 /// Remove account identity while retaining anonymous public contributions.
 pub async fn delete_account(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    account: Account,
     BoundedJson(body): BoundedJson<DeleteAccountRequest>,
 ) -> Result<StatusCode, AppError> {
-    let user_id = parse_user_id(&headers, &state)?;
+    let user_id = account.id;
 
     #[derive(sqlx::FromRow)]
     struct PasswordRow {

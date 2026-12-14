@@ -102,7 +102,7 @@ fn score_category(
     total
 }
 
-pub fn assess_comment_content(content: &str) -> CommentModerationAssessment {
+fn assess_comment_content(content: &str) -> CommentModerationAssessment {
     let normalized = normalize_text(content);
     let tokens: Vec<&str> = normalized.split_whitespace().collect();
 
@@ -205,6 +205,57 @@ pub fn assess_comment_content(content: &str) -> CommentModerationAssessment {
             None
         },
     }
+}
+
+/// Adjust the base assessment for strict or relaxed regional policy. Relaxed
+/// policy never unhides severe flags or scores of 90 or more; unknown levels
+/// preserve the base assessment.
+pub fn assess_comment(content: &str, level: &str) -> CommentModerationAssessment {
+    let mut assessment = assess_comment_content(content);
+    let normalized = level.trim().to_lowercase();
+    let has_severe = assessment
+        .moderation_flags
+        .iter()
+        .any(|f| f.starts_with("SEVERE"));
+
+    match normalized.as_str() {
+        "strict" => {
+            if assessment.status == "VISIBLE" && assessment.moderation_score >= 60 {
+                assessment.status = "HIDDEN".to_string();
+                assessment.auto_flagged = true;
+                assessment.needs_review = true;
+                assessment.review_priority = assessment.review_priority.max(85);
+                assessment.moderated_by = Some("AUTO_MODERATOR".to_string());
+                if assessment.moderation_reason.is_none() {
+                    assessment.moderation_reason =
+                        Some("Auto-hidden under strict regional moderation policy".to_string());
+                }
+            } else if assessment.moderation_score >= 25 {
+                assessment.needs_review = true;
+                assessment.review_priority = assessment.review_priority.max(55);
+                if assessment.moderation_reason.is_none() {
+                    assessment.moderation_reason = Some(
+                        "Flagged for manual review under strict regional moderation policy"
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        "relaxed"
+            if assessment.status == "HIDDEN" && !has_severe && assessment.moderation_score < 90 =>
+        {
+            assessment.status = "VISIBLE".to_string();
+            assessment.auto_flagged = false;
+            assessment.needs_review = true;
+            assessment.review_priority = assessment.review_priority.max(65);
+            assessment.moderated_by = None;
+            assessment.moderation_reason =
+                Some("Visible under relaxed regional policy but queued for review".to_string());
+        }
+        _ => {}
+    }
+
+    assessment
 }
 
 #[cfg(test)]

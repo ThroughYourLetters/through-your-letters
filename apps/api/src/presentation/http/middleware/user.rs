@@ -1,6 +1,10 @@
-use axum::http::{HeaderMap, header};
+use axum::{
+    extract::{FromRequestParts, MatchedPath},
+    http::{HeaderMap, Method, header, request::Parts},
+};
 use jsonwebtoken::{DecodingKey, Validation, decode};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::presentation::http::errors::AppError;
 
@@ -40,10 +44,44 @@ pub fn decode_required_user_claims(
     decode_optional_user_claims(headers, secret).ok_or(AppError::Unauthorized)
 }
 
+/// Established once per request after token and session-version checks.
+#[derive(Clone, Copy)]
+pub struct Account {
+    pub id: Uuid,
+    pub session_version: i64,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Account {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        parts
+            .extensions
+            .get::<Self>()
+            .copied()
+            .ok_or(AppError::Unauthorized)
+    }
+}
+
+/// Only an absent Authorization header permits anonymous access.
+pub struct Viewer(pub Option<Uuid>);
+
+impl<S: Send + Sync> FromRequestParts<S> for Viewer {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        match parts.extensions.get::<Account>() {
+            Some(account) => Ok(Self(Some(account.id))),
+            None if !parts.headers.contains_key(header::AUTHORIZATION) => Ok(Self(None)),
+            None => Err(AppError::Unauthorized),
+        }
+    }
+}
+
 /// Reject revoked sessions before handlers run.
 pub async fn validate_session(
     axum::extract::State(state): axum::extract::State<crate::presentation::http::state::AppState>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Result<axum::response::Response, AppError> {
     if !request.uri().path().starts_with("/api/v1/admin/")
@@ -58,20 +96,37 @@ pub async fn validate_session(
         if !valid {
             return Err(AppError::Unauthorized);
         }
+        request.extensions_mut().insert(Account {
+            id,
+            session_version: claims.session_version,
+        });
     }
-    if let Some(segment) = request
-        .uri()
-        .path()
-        .strip_prefix("/api/v1/letterings/")
-        .and_then(|p| p.split('/').next())
+
+    // Detail and download select the readable row and owner in one statement.
+    let scoped_read = matches!(*request.method(), Method::GET | Method::HEAD)
+        && matches!(
+            request
+                .extensions()
+                .get::<MatchedPath>()
+                .map(MatchedPath::as_str),
+            Some("/api/v1/letterings/{id}" | "/api/v1/letterings/{id}/download")
+        );
+    if !scoped_read
+        && let Some(segment) = request
+            .uri()
+            .path()
+            .strip_prefix("/api/v1/letterings/")
+            .and_then(|p| p.split('/').next())
         && let Ok(id) = uuid::Uuid::parse_str(
             &percent_encoding::percent_decode_str(segment)
                 .decode_utf8()
                 .map_err(|_| AppError::BadRequest("Invalid upload ID".into()))?,
         )
     {
-        let owner = decode_optional_user_claims(request.headers(), &state.config.jwt_secret)
-            .and_then(|c| uuid::Uuid::parse_str(&c.sub).ok());
+        let owner = request
+            .extensions()
+            .get::<Account>()
+            .map(|account| account.id);
         let visible: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM readable_letterings($2) WHERE id = $1)",
         )

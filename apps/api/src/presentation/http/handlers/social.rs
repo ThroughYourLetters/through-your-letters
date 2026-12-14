@@ -1,5 +1,5 @@
+use crate::domain::social::moderation::assess_comment;
 use crate::domain::social::repository::SocialRepository;
-use crate::infrastructure::security::comment_moderator::assess_comment_content;
 use crate::presentation::http::bounded_json::LimitedJson;
 use crate::presentation::http::pagination::{
     CursorQuery, Page, TimePosition, continuation, decode_cursor, next_link,
@@ -10,7 +10,7 @@ use crate::presentation::http::{
     middleware::{
         client_ip::ClientIp,
         rate_limit::enforce,
-        user::{decode_optional_user_claims, decode_required_user_claims},
+        user::{Account, Viewer},
     },
     state::AppState,
 };
@@ -20,7 +20,7 @@ use axum::{
     http::HeaderMap,
 };
 use serde::Deserialize;
-use std::str::FromStr;
+
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -28,71 +28,16 @@ pub struct AddCommentRequest {
     pub content: String,
 }
 
-/// Adjust the base assessment for strict or relaxed regional policy. Relaxed
-/// policy never unhides severe flags or scores of 90 or more; unknown levels
-/// preserve the base assessment.
-fn apply_region_moderation_policy(
-    mut assessment: crate::infrastructure::security::comment_moderator::CommentModerationAssessment,
-    level: &str,
-) -> crate::infrastructure::security::comment_moderator::CommentModerationAssessment {
-    let normalized = level.trim().to_lowercase();
-    let has_severe = assessment
-        .moderation_flags
-        .iter()
-        .any(|f| f.starts_with("SEVERE"));
-
-    match normalized.as_str() {
-        "strict" => {
-            if assessment.status == "VISIBLE" && assessment.moderation_score >= 60 {
-                assessment.status = "HIDDEN".to_string();
-                assessment.auto_flagged = true;
-                assessment.needs_review = true;
-                assessment.review_priority = assessment.review_priority.max(85);
-                assessment.moderated_by = Some("AUTO_MODERATOR".to_string());
-                if assessment.moderation_reason.is_none() {
-                    assessment.moderation_reason =
-                        Some("Auto-hidden under strict regional moderation policy".to_string());
-                }
-            } else if assessment.moderation_score >= 25 {
-                assessment.needs_review = true;
-                assessment.review_priority = assessment.review_priority.max(55);
-                if assessment.moderation_reason.is_none() {
-                    assessment.moderation_reason = Some(
-                        "Flagged for manual review under strict regional moderation policy"
-                            .to_string(),
-                    );
-                }
-            }
-        }
-        "relaxed"
-            if assessment.status == "HIDDEN" && !has_severe && assessment.moderation_score < 90 =>
-        {
-            assessment.status = "VISIBLE".to_string();
-            assessment.auto_flagged = false;
-            assessment.needs_review = true;
-            assessment.review_priority = assessment.review_priority.max(65);
-            assessment.moderated_by = None;
-            assessment.moderation_reason =
-                Some("Visible under relaxed regional policy but queued for review".to_string());
-        }
-        _ => {}
-    }
-
-    assessment
-}
-
 pub async fn like_lettering(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Extension(ClientIp(ip)): Extension<ClientIp>,
-    headers: HeaderMap,
+    Viewer(user_id): Viewer,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let ip = ip.to_string();
 
     // Use user_id for authenticated requests so likes are per-account, not per-IP.
     // Anonymous users still get IP-based deduplication as before.
-    let user_id = decode_optional_user_claims(&headers, &state.config.jwt_secret)
-        .and_then(|c| Uuid::parse_str(&c.sub).ok());
 
     let (liked, count) = state.social_repo.toggle_like(id, user_id, &ip).await?;
     state.cache.invalidate().await;
@@ -106,12 +51,10 @@ pub async fn add_comment(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Extension(ClientIp(ip)): Extension<ClientIp>,
-    headers: HeaderMap,
+    account: Account,
     LimitedJson(body): LimitedJson<AddCommentRequest>,
 ) -> Result<Json<PublicComment>, AppError> {
-    let claims = decode_required_user_claims(&headers, &state.config.jwt_secret)?;
-    let user_id = Uuid::from_str(&claims.sub)
-        .map_err(|_| AppError::Forbidden("Invalid token subject".to_string()))?;
+    let user_id = account.id;
 
     let content = body.content.as_str();
 
@@ -156,8 +99,7 @@ pub async fn add_comment(
     let comment = state
         .social_repo
         .add_comment(id, user_id, content.to_string(), Some(&ip), {
-            let assessment =
-                apply_region_moderation_policy(assess_comment_content(content), &region_policy.1);
+            let assessment = assess_comment(content, &region_policy.1);
             crate::domain::social::comment::CommentModerationInput {
                 status: assessment.status,
                 moderation_score: assessment.moderation_score,
@@ -179,7 +121,7 @@ pub async fn get_comments(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Query(query): Query<CursorQuery>,
-    headers: HeaderMap,
+    Viewer(requester): Viewer,
 ) -> Result<(HeaderMap, Json<Vec<PublicComment>>), AppError> {
     let page = Page::from_limits(
         query.limit,
@@ -194,8 +136,6 @@ pub async fn get_comments(
         &scope,
         &state.config.limits.pagination,
     )?;
-    let requester = decode_optional_user_claims(&headers, &state.config.jwt_secret)
-        .and_then(|claims| Uuid::parse_str(&claims.sub).ok());
     let mut comments = state
         .social_repo
         .get_readable_comments(
