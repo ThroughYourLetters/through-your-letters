@@ -75,7 +75,7 @@ pub async fn search_places(
     Ok(Json(suggestions))
 }
 
-fn search_error(error: GeocodeError) -> AppError {
+pub(super) fn search_error(error: GeocodeError) -> AppError {
     match error {
         GeocodeError::InvalidQuery => {
             AppError::BadRequest("Invalid place search or country code".into())

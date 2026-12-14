@@ -1,3 +1,5 @@
+pub mod selection;
+
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -13,7 +15,7 @@ use crate::infrastructure::{
 };
 use crate::presentation::http::{errors::AppError, state::AppState};
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize, FromRow, ts_rs::TS)]
 pub struct City {
     pub id: Uuid,
     pub name: String,
@@ -33,8 +35,6 @@ pub struct CityListQuery {
     pub limit: Option<i64>,
     #[serde(default)]
     pub offset: i64,
-    #[serde(default)]
-    pub discover: bool,
 }
 
 #[derive(Debug, Serialize, Default, Clone, Copy)]
@@ -65,25 +65,6 @@ pub async fn list_cities(
     )?;
 
     let q = params.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
-
-    if params.discover
-        && let Some(query) = q
-        && query.len() >= 2
-    {
-        let result = discover_and_cache_cities(
-            &state,
-            query,
-            params.country_code.as_deref(),
-            page.limit()
-                .min(state.config.limits.pages.city_discovery.max_limit),
-        )
-        .await;
-        if result.failed > 0 && result.processed == 0 {
-            return Err(AppError::ExternalService(anyhow::anyhow!(
-                "City discovery is unavailable"
-            )));
-        }
-    }
 
     let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT id, name, country_code, center_lat, center_lng, default_zoom, description, cover_image_url, is_active FROM cities",

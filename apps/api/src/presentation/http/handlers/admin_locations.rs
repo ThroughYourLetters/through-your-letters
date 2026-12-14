@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+#[derive(ts_rs::TS, Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct LocationRecord {
     pub id: Uuid,
     pub city_name: String,
@@ -21,6 +21,7 @@ pub struct LocationRecord {
     pub image_url: String,
     pub lat: Option<f64>,
     pub lng: Option<f64>,
+    #[ts(type = "LocationSource")]
     pub location_source: String,
     pub location_error: Option<String>,
     pub updated_at: DateTime<Utc>,
@@ -83,8 +84,9 @@ pub async fn report(
     Ok(Json(Report { items, next_cursor }))
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(ts_rs::TS, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[ts(rename = "RepairEvidence")]
 pub struct Evidence {
     pub lat: f64,
     pub lng: f64,
@@ -165,7 +167,8 @@ impl Evidence {
     }
 }
 
-#[derive(Serialize)]
+#[derive(ts_rs::TS, Serialize)]
+#[ts(rename = "RepairPreview")]
 pub struct Preview {
     pub repair_id: Uuid,
     pub current: LocationRecord,
@@ -202,13 +205,17 @@ pub struct ApplyRequest {
     pub reviewed: bool,
 }
 
-#[derive(Serialize, FromRow)]
+#[derive(ts_rs::TS, Serialize, FromRow)]
+#[ts(rename = "AppliedRepair")]
 pub struct Repair {
     pub id: Uuid,
     pub lettering_id: Uuid,
     pub reviewed_by: String,
+    #[ts(type = "LocationRecord")]
     pub before_location: serde_json::Value,
+    #[ts(type = "LocationRecord")]
     pub after_location: serde_json::Value,
+    #[ts(type = "RepairEvidence")]
     pub evidence: serde_json::Value,
     pub created_at: DateTime<Utc>,
 }

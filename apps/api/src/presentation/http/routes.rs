@@ -189,6 +189,11 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/v1/challenges", get(community::list_challenges))
         // Cities
         .route("/api/v1/cities", get(cities::list_cities))
+        .route(
+            "/api/v1/cities/suggestions",
+            get(cities::selection::suggestions),
+        )
+        .route("/api/v1/cities/select", post(cities::selection::select))
         .route("/api/v1/cities/{id}", get(cities::get_city))
         .route("/api/v1/cities/{id}/stats", get(cities::get_city_stats))
         // Docs
