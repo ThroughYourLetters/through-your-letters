@@ -26,6 +26,8 @@ struct State {
     entries: HashMap<String, Entry>,
     bytes: usize,
     generation: u64,
+    hits: u64,
+    loads: u64,
 }
 
 impl State {
@@ -63,12 +65,18 @@ impl ResponseCache {
         if let Some(entry) = state.entries.get(key) {
             if entry.expires > Instant::now() && entry.value.is::<T>() {
                 let value = entry.value.clone();
+                state.hits += 1;
                 drop(state);
                 return value.downcast_ref::<T>().cloned();
             }
             state.remove(key);
         }
         None
+    }
+
+    pub async fn counts(&self) -> (u64, u64) {
+        let state = self.state.lock().await;
+        (state.hits, state.loads)
     }
 
     pub async fn invalidate(&self) {
@@ -100,7 +108,11 @@ impl ResponseCache {
             tracing::debug!(cache = "public-memory", outcome = "coalesced");
             return Ok(value);
         }
-        let generation = self.state.lock().await.generation;
+        let generation = {
+            let mut state = self.state.lock().await;
+            state.loads += 1;
+            state.generation
+        };
         let value = fetch().await?; // Failed loads are never cached.
         let ttl = Duration::from_secs(ttl).min(self.max_ttl);
         if ttl.is_zero() || self.max_entries == 0 {

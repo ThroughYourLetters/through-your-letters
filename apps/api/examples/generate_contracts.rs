@@ -3,7 +3,7 @@ use api::{
     domain::{
         city::entity::City, contributor::entity::Contributor, lettering::entity::LocationSource,
     },
-    infrastructure::monitoring::{HttpMetric, HttpMetricsSnapshot},
+    infrastructure::monitoring::{DependencyMetrics, HttpMetric, HttpMetricsSnapshot},
     presentation::http::{
         contracts::*,
         handlers::{
@@ -15,6 +15,7 @@ use api::{
             health::{DependencyStatus, HealthResponse, HealthStatus},
             letterings::{RevisitImage, RevisitLink, RevisitsResponse},
             me::*,
+            metrics::{JobSummary, OperationalSnapshot},
             places::PlaceSuggestion,
             upload::{UploadResponse, UploadStatus},
         },
@@ -44,7 +45,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         RetryAnalysisRequest::decl(&config),
         RetryCleanupRequest::decl(&config),
         HttpMetric::decl(&config),
+        DependencyMetrics::decl(&config),
         HttpMetricsSnapshot::decl(&config),
+        JobSummary::decl(&config),
+        OperationalSnapshot::decl(&config),
         PublicCoordinates::decl(&config),
         PublicThumbnailUrls::decl(&config),
         PublicImageMetadata::decl(&config),

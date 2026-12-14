@@ -21,6 +21,8 @@ pub struct HealthResponse {
     pub status: HealthStatus,
     pub database: DependencyStatus,
     pub cache_consistency: DependencyStatus,
+    pub commit: Option<String>,
+    pub public_limits_sha256: String,
     pub version: &'static str,
 }
 
@@ -68,6 +70,10 @@ pub async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
             status,
             database,
             cache_consistency,
+            commit: std::env::var("RENDER_GIT_COMMIT")
+                .ok()
+                .filter(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())),
+            public_limits_sha256: state.config.limits.public_digest(),
             version: env!("CARGO_PKG_VERSION"),
         }),
     )

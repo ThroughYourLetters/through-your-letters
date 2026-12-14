@@ -4,7 +4,7 @@ export type HealthStatus = "healthy" | "unhealthy";
 
 export type DependencyStatus = "up" | "down";
 
-export type HealthResponse = { status: HealthStatus, database: DependencyStatus, cache_consistency: DependencyStatus, version: string, };
+export type HealthResponse = { status: HealthStatus, database: DependencyStatus, cache_consistency: DependencyStatus, commit: string | null, public_limits_sha256: string, version: string, };
 
 export type CollectionResponse = { id: string, name: string, description: string | null, creator_tag: string, is_public: boolean, item_count: number, created_at: string, };
 
@@ -32,7 +32,13 @@ export type RetryCleanupRequest = { available_at: string, attempts: number, };
 
 export type HttpMetric = { route: string, method: string, status_class: number, requests: number, total_latency_ms: number, max_latency_ms: number, latency_bucket_counts: Array<number>, };
 
-export type HttpMetricsSnapshot = { scope: string, observation_seconds: number, latency_upper_bounds_ms: Array<number>, routes: Array<HttpMetric>, };
+export type DependencyMetrics = { revision_attempts: number, revision_failures: number, revision_timeouts: number, pool_wait_ms: number, revision_query_ms: number, limiter_failures: number, limiter_timeouts: number, };
+
+export type HttpMetricsSnapshot = { scope: string, observation_seconds: number, latency_upper_bounds_ms: Array<number>, routes: Array<HttpMetric>, dependencies: DependencyMetrics, };
+
+export type JobSummary = { analysis_failed: number, cleanup_failed: number, oldest_analysis_wait_seconds: number | null, oldest_cleanup_wait_seconds: number | null, };
+
+export type OperationalSnapshot = { cache_hits: number, cache_loads: number, pool_size: number, pool_idle: number, jobs: JobSummary | null, scope: string, observation_seconds: number, latency_upper_bounds_ms: Array<number>, routes: Array<HttpMetric>, dependencies: DependencyMetrics, };
 
 export type PublicCoordinates = { type: "Point", coordinates: [number, number], };
 

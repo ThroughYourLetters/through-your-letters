@@ -3,6 +3,7 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import path from "path";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { publicRuntimeLimits } from "./src/lib/publicRuntimeLimits";
 
@@ -48,6 +49,25 @@ export default defineConfig(({ mode, command }) => {
       "import.meta.env.VITE_OFFLINE_BACKEND": JSON.stringify(offlineBackend),
     },
     plugins: [
+      {
+        name: "public-limits-digest",
+        generateBundle() {
+          const canonical = JSON.stringify(limits, (_, value) =>
+            value && typeof value === "object" && !Array.isArray(value)
+              ? Object.fromEntries(
+                  Object.keys(value)
+                    .sort()
+                    .map((key) => [key, value[key]]),
+                )
+              : value,
+          );
+          this.emitFile({
+            type: "asset",
+            fileName: "public-limits.sha256",
+            source: createHash("sha256").update(canonical).digest("hex"),
+          });
+        },
+      },
       react(),
       VitePWA({
         registerType: "prompt",

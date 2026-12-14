@@ -19,18 +19,32 @@ pub struct PublicRevision {
 
 impl PublicRevision {
     pub(crate) async fn load(state: &AppState) -> anyhow::Result<Self> {
-        let (epoch, writers) = tokio::time::timeout(
+        let started = std::time::Instant::now();
+        let mut wait = None;
+        let result = tokio::time::timeout(
             Duration::from_millis(state.config.limits.cache.freshness_timeout_ms),
-            sqlx::query_as::<_, (Uuid, sqlx::types::Json<Vec<(i32, i64)>>)>(
+            async {
+                let mut connection = state.db.acquire().await?;
+                wait = Some(started.elapsed());
+                sqlx::query_as::<_, (Uuid, sqlx::types::Json<Vec<(i32, i64)>>)>(
                 "SELECT epoch, COALESCE((SELECT json_agg(json_build_array(backend_pid,revision) ORDER BY backend_pid)
                  FROM public_cache_writers),'[]'::json)
                  FROM public_cache_revision WHERE singleton AND NOT pg_is_in_recovery()",
             )
-            .fetch_one(&state.db),
-        )
-        .await
-        .context("Public cache revision timed out")?
-        .context("Public cache revision unavailable")?;
+            .fetch_one(&mut *connection).await
+            },
+        ).await;
+        let elapsed = started.elapsed();
+        let wait = wait.unwrap_or(elapsed);
+        state.metrics.revision(
+            wait,
+            elapsed.saturating_sub(wait),
+            !matches!(result, Ok(Ok(_))),
+            result.is_err() || matches!(result, Ok(Err(sqlx::Error::PoolTimedOut))),
+        );
+        let (epoch, writers) = result
+            .context("Public cache revision timed out")?
+            .context("Public cache revision unavailable")?;
         let mut digest = Sha256::new();
         for (backend, revision) in writers.0 {
             digest.update(backend.to_be_bytes());

@@ -21,7 +21,24 @@ struct Measurements {
 
 type Key = (String, &'static str, u16);
 
+#[derive(Clone, Copy, Debug, Default, Serialize, TS)]
+pub struct DependencyMetrics {
+    #[ts(type = "number")]
+    pub revision_attempts: u64,
+    #[ts(type = "number")]
+    pub revision_failures: u64,
+    #[ts(type = "number")]
+    pub revision_timeouts: u64,
+    pub pool_wait_ms: f64,
+    pub revision_query_ms: f64,
+    #[ts(type = "number")]
+    pub limiter_failures: u64,
+    #[ts(type = "number")]
+    pub limiter_timeouts: u64,
+}
+
 pub struct HttpMetrics {
+    dependencies: Mutex<DependencyMetrics>,
     started: Instant,
     // Static router templates, seven methods + OTHER, five status classes + OTHER.
     // Labels contain no caller-controlled values.
@@ -49,12 +66,14 @@ pub struct HttpMetricsSnapshot {
     #[ts(type = "Array<number>")]
     pub latency_upper_bounds_ms: [u64; 8],
     pub routes: Vec<HttpMetric>,
+    pub dependencies: DependencyMetrics,
 }
 
 impl Default for HttpMetrics {
     fn default() -> Self {
         Self {
             started: Instant::now(),
+            dependencies: Mutex::default(),
             measurements: Mutex::new(BTreeMap::new()),
         }
     }
@@ -103,12 +122,34 @@ impl HttpMetrics {
         }
     }
 
+    fn dependencies(&self) -> std::sync::MutexGuard<'_, DependencyMetrics> {
+        self.dependencies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn revision(&self, wait: Duration, query: Duration, failed: bool, timeout: bool) {
+        let mut m = self.dependencies();
+        m.revision_attempts += 1;
+        m.pool_wait_ms += wait.as_secs_f64() * 1000.0;
+        m.revision_query_ms += query.as_secs_f64() * 1000.0;
+        m.revision_failures += u64::from(failed);
+        m.revision_timeouts += u64::from(timeout);
+    }
+
+    pub(crate) fn limiter_failure(&self, timeout: bool) {
+        let mut m = self.dependencies();
+        m.limiter_failures += 1;
+        m.limiter_timeouts += u64::from(timeout);
+    }
+
     pub fn snapshot(&self) -> HttpMetricsSnapshot {
         let values = self
             .measurements
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         HttpMetricsSnapshot {
+            dependencies: *self.dependencies(),
             scope: "this_instance_since_metrics_start",
             observation_seconds: self.started.elapsed().as_secs(),
             latency_upper_bounds_ms: LATENCY_UPPER_BOUNDS_MS,

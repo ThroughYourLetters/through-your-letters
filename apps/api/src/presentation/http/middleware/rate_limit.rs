@@ -22,6 +22,7 @@ pub async fn enforce(
             retry_after_seconds: Some(retry_after_seconds),
         }),
         Err(error) => {
+            state.metrics.limiter_failure(error.is_timeout());
             // Provider messages can contain request data; log only the failure category.
             tracing::error!(
                 kind = ?error.kind(),
