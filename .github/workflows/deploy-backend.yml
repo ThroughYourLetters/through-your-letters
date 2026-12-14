@@ -1,27 +1,24 @@
-name: Deploy Backend to Render
+name: Verify Render release
 
 on:
   push:
-    branches: [ main ]
-    paths:
-      - 'apps/api/**'
-      - '.github/workflows/deploy-backend.yml'
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-render-release
+  cancel-in-progress: true
 
 jobs:
-  deploy:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      
-      # Render auto-deploys on git push
-      
-      # Optional: Trigger manual deploy
-      - name: Trigger Render Deploy
-        env:
-          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
-        if: env.RENDER_DEPLOY_HOOK != ''
-        run: |
-          curl --fail --silent --show-error --output /dev/null \
-            --connect-timeout 10 --max-time 30 \
-            --request POST "$RENDER_DEPLOY_HOOK"
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/check-release.mjs "$GITHUB_SHA"

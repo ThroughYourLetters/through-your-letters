@@ -653,8 +653,17 @@ The web container uses same-origin API calls and proxies `/api` and `/ws` to
 `backend:3000`. Join both containers to a network where that hostname resolves.
 For a separate API origin, pass `--build-arg VITE_API_URL=https://your-api-host`
 when building the web image and allow the frontend origin in API CORS settings.
-Vercel builds use the root [vercel.json](../vercel.json). Backend deployments can
-use Render's GitHub integration; `RENDER_DEPLOY_HOOK` is optional.
+Vercel builds use the root [vercel.json](../vercel.json). Render deploys from GitHub. The release check waits for the expected commit in
+`/health`, compares the API and web public limits digests, then checks gallery
+access from the production origin and a protected operation. Run
+`node scripts/check-release.mjs "$(git rev-parse origin/main)"` to repeat it.
+
+The administrator metrics endpoint reports cumulative pool wait and query
+milliseconds for revision checks, limiter errors and timeouts, and local cache
+hits and loads. Divide deltas by attempts over the same interval. Job counts
+come from PostgreSQL and are null when the database cannot answer within two
+seconds. A null queue age means no job is due. Backup age is measured separately
+by the Redis Command Budget workflow.
 
 The Containers workflow builds both images and runs the smoke script against
 disposable PostGIS/Redis services. It verifies native library resolution and real
