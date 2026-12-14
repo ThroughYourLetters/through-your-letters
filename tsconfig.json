@@ -24,9 +24,7 @@
     "baseUrl": ".",
     "paths": {
       "@ttl/types": ["packages/types/src"],
-      "@ttl/validation": ["packages/validation/src"],
-      "@ttl/utils": ["packages/utils/src"],
-      "@ttl/ui": ["packages/ui/src"]
+      "@ttl/validation": ["packages/validation/src"]
     }
   },
   "files": [],
@@ -34,8 +32,6 @@
     { "path": "apps/web" },
     // { "path": "apps/mobile" },
     { "path": "packages/types" },
-    { "path": "packages/validation" },
-    { "path": "packages/utils" },
-    { "path": "packages/ui" }
+    { "path": "packages/validation" }
   ]
 }

@@ -5,14 +5,14 @@
   "scripts": {
     "dev": "vite",
     "check:dependencies": "node scripts/dependency-smoke.cjs",
-    "build": "tsc --noEmit && node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/.keep','');\"",
     "sync": "cap sync",
     "sync:ios": "cap sync ios",
     "sync:android": "cap sync android",
     "open:ios": "cap open ios",
     "open:android": "cap open android",
     "add:ios": "cap add ios",
-    "add:android": "cap add android"
+    "add:android": "cap add android",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.3",

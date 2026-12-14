@@ -184,25 +184,6 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  packages/ui:
-    dependencies:
-      react:
-        specifier: ^18.3.1
-        version: 18.3.1
-    devDependencies:
-      '@types/react':
-        specifier: ^18.3.31
-        version: 18.3.31
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-
-  packages/utils:
-    devDependencies:
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-
   packages/validation:
     dependencies:
       zod:
