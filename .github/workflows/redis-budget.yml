@@ -46,3 +46,12 @@ jobs:
         run: |
           echo "::error::Intentional Redis budget notification test."
           exit 1
+      - name: Report a successful scheduled check to the independent monitor
+        if: success() && github.event_name == 'schedule'
+        env:
+          HEARTBEAT: ${{ secrets.MONITOR_HEARTBEAT_URL }}
+        run: |
+          if [ -n "$HEARTBEAT" ]; then
+            curl --fail --silent --output /dev/null --proto '=https' \
+              --connect-timeout 5 --max-time 10 "$HEARTBEAT"
+          fi
