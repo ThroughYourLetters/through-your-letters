@@ -211,6 +211,21 @@ async fn request_metrics_measure_real_outcomes_with_bounded_private_safe_labels(
     )
     .await;
     assert_eq!(gallery.status(), StatusCode::OK);
+    let report: Value = read_json(
+        send(
+            &app.app,
+            request(Method::GET, "/api/v1/admin/metrics", &authorization),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(report["jobs"]["cleanup_failed"], 0);
+    assert!(
+        report["dependencies"]["revision_attempts"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
     let photo = uuid::Uuid::now_v7();
     sqlx::query("INSERT INTO letterings(id,city_id,user_id,contributor_tag,image_url,thumbnail_small,thumbnail_medium,thumbnail_large,pin_code,status,ml_style,ml_confidence) VALUES($1,(SELECT id FROM cities LIMIT 1),$2,'fixture','image','small','medium','large','560001','APPROVED','hand-painted',0.75)")
         .bind(photo).bind(user_id).execute(&pool).await.unwrap();
@@ -254,6 +269,13 @@ async fn request_metrics_measure_real_outcomes_with_bounded_private_safe_labels(
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let report: Value = read_json(response).await;
+    assert!(
+        report["dependencies"]["revision_failures"]
+            .as_u64()
+            .unwrap()
+            >= 2
+    );
+    assert!(report["jobs"].is_null());
     let routes = report["routes"].as_array().unwrap();
     assert!(routes.iter().any(|r| r["route"] == "/api/v1/letterings"
         && r["status_class"] == 5

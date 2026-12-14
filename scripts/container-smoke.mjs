@@ -212,6 +212,10 @@ try {
   );
   const web = origin(names.web, 80);
   await waitForHttp(web, (response) => response.ok);
+  const health = await (await fetch(`${api}/health`)).json();
+  const digest = await (await fetch(`${web}/public-limits.sha256`)).text();
+  assert.match(digest, /^[a-f0-9]{64}$/);
+  assert.equal(health.public_limits_sha256, digest);
   for (const path of ["/", "/map", "/auth"]) {
     const response = await fetch(`${web}${path}`);
     assert.equal(response.status, 200);

@@ -191,14 +191,14 @@ pub struct QueueLimits {
     pub http_timeout_seconds: u64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageLimits {
     pub default_limit: i64,
     pub max_limit: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListLimits {
     pub places: PageLimits,
@@ -231,7 +231,7 @@ pub struct LocationRepairLimits {
     pub max_evidence_bytes: usize,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MapLimits {
     pub nearby_page_size: u32,
@@ -311,7 +311,7 @@ pub struct SecurityLimits {
     pub report: RateLimitPolicy,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebLimits {
     pub request_timeout_ms: u32,
@@ -334,6 +334,17 @@ pub struct WebLimits {
 }
 
 impl Limits {
+    /// Hash only values shared with the browser, in canonical key order.
+    pub fn public_digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut public = serde_json::json!({
+            "web": self.web, "pages": self.pages, "map": self.map, "gallery": self.gallery,
+            "images": {"max_input_bytes":self.images.max_input_bytes, "upload_timeout_ms":self.images.upload_timeout_ms}
+        });
+        public.sort_all_objects();
+        format!("{:x}", Sha256::digest(public.to_string()))
+    }
+
     pub fn load() -> Result<Self> {
         Self::load_with_overrides(|_| Ok(()))
     }
